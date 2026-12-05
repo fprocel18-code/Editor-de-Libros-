@@ -1,0 +1,8 @@
+{
+  "name": "Generador Libros",
+  "description": "Generador Profesional de Libros para Android: gestiona proyectos JSON, portada, tipografía, buscar y reemplazar, automatización de prompts, capítulos con imágenes y marcadores rápidos, y exportación a PDF, Word (DOCX) y EPUB.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
