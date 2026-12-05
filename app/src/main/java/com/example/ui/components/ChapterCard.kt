@@ -8,24 +8,26 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -50,7 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -64,9 +67,8 @@ import com.example.R
 import com.example.model.ChapterState
 import com.example.ui.theme.BookPalette
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.util.ImageUtils
+import com.example.util.rememberDataUriImageBitmap
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChapterCard(
     chapterIndex: Int,
@@ -82,6 +84,8 @@ fun ChapterCard(
     onMarkB: () -> Unit,
     onCopyAB: () -> Unit
 ) {
+    val thumbnails = remember(chapter.images) { chapter.uniqueImageThumbnails }
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -153,9 +157,9 @@ fun ChapterCard(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FilledTonalButton(
                     onClick = onInsertCursorImage,
@@ -163,12 +167,20 @@ fun ChapterCard(
                         containerColor = BookPalette.AccentEmeraldSoft,
                         contentColor = BookPalette.AccentEmeraldText
                     ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.testTag("insert_cursor_image_${chapterIndex + 1}")
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("insert_cursor_image_${chapterIndex + 1}")
                 ) {
                     Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.action_insert_cursor), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = stringResource(R.string.action_insert_cursor),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 FilledTonalButton(
@@ -177,16 +189,23 @@ fun ChapterCard(
                         containerColor = BookPalette.AccentIndigoSoft,
                         contentColor = BookPalette.AccentIndigoText
                     ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.testTag("load_multiple_images_${chapterIndex + 1}")
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("load_multiple_images_${chapterIndex + 1}")
                 ) {
                     Icon(Icons.Filled.Collections, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.action_load_multiple), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = stringResource(R.string.action_load_multiple),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
-            val thumbnails = chapter.uniqueImageThumbnails
             if (thumbnails.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(10.dp))
                 ChapterImagesStrip(
@@ -205,23 +224,58 @@ fun ChapterCard(
             )
 
             Spacer(modifier = Modifier.height(10.dp))
-            OutlinedTextField(
+            LightweightChapterTextBox(
                 value = chapter.textValue,
                 onValueChange = onTextChange,
-                placeholder = { Text(stringResource(R.string.hint_chapter_editor)) },
-                textStyle = TextStyle(
-                    fontFamily = JetBrainsMonoFamily,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
-                    color = BookPalette.SlateText
-                ),
+                placeholder = stringResource(R.string.hint_chapter_editor),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 190.dp, max = 320.dp)
-                    .background(Color.White, RoundedCornerShape(8.dp))
+                    .height(190.dp)
                     .testTag("chapter_editor_${chapterIndex + 1}")
             )
         }
+    }
+}
+
+@Composable
+private fun LightweightChapterTextBox(
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier
+) {
+    val editorScrollState = rememberScrollState()
+    Box(
+        modifier = modifier
+            .background(Color.White, RoundedCornerShape(8.dp))
+            .border(1.dp, Color(0xFFD1D5DB), RoundedCornerShape(8.dp))
+            .padding(12.dp)
+    ) {
+        if (value.text.isEmpty()) {
+            Text(
+                text = placeholder,
+                style = TextStyle(
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    color = Color(0xFF9CA3AF)
+                )
+            )
+        }
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            textStyle = TextStyle(
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                color = BookPalette.SlateText
+            ),
+            cursorBrush = SolidColor(BookPalette.HeaderNavy),
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(editorScrollState)
+        )
     }
 }
 
@@ -244,14 +298,15 @@ private fun ChapterImagesStrip(
             color = BookPalette.MutedText
         )
         Spacer(modifier = Modifier.height(6.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            for ((key, dataUri) in thumbnails) {
-                val bmp = remember(dataUri) { ImageUtils.decodeDataUriToBitmap(dataUri) }
+            items(
+                items = thumbnails,
+                key = { (key, _) -> key }
+            ) { (key, dataUri) ->
+                val bmp = rememberDataUriImageBitmap(dataUri = dataUri, maxSizePx = 168)
                 Column(
                     modifier = Modifier
                         .width(80.dp)
@@ -264,13 +319,27 @@ private fun ChapterImagesStrip(
                 ) {
                     if (bmp != null) {
                         Image(
-                            bitmap = bmp.asImageBitmap(),
+                            bitmap = bmp,
                             contentDescription = key,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(56.dp)
                                 .clip(RoundedCornerShape(4.dp))
                         )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .background(Color(0xFFE5E7EB), RoundedCornerShape(4.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Image,
+                                contentDescription = key,
+                                tint = Color(0xFF9CA3AF),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
@@ -286,7 +355,6 @@ private fun ChapterImagesStrip(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun QuickMarkersBar(
     markerA: Int?,
@@ -323,9 +391,11 @@ fun QuickMarkersBar(
             )
         }
         Spacer(modifier = Modifier.height(8.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilledTonalButton(
                 onClick = onMarkA,

@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -11,8 +10,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,11 +20,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -43,12 +40,10 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -58,7 +53,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.PromptAutomationMode
 import com.example.ui.theme.BookPalette
-import com.example.util.ImageUtils
+import com.example.util.rememberDataUriImageBitmap
 import kotlin.math.roundToInt
 
 @Composable
@@ -71,7 +66,8 @@ fun AccentSectionCard(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = BookPalette.CardSurface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        border = BorderStroke(1.dp, BookPalette.SubtleBorder),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Box(
@@ -90,7 +86,6 @@ fun AccentSectionCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProjectManagementCard(
     bookTitle: String,
@@ -117,7 +112,7 @@ fun ProjectManagementCard(
             placeholder = { Text(stringResource(R.string.hint_book_title)) },
             leadingIcon = {
                 Icon(
-                    imageVector = Icons.Filled.MenuBook,
+                    imageVector = Icons.AutoMirrored.Filled.MenuBook,
                     contentDescription = null,
                     tint = BookPalette.AccentPurple
                 )
@@ -128,9 +123,9 @@ fun ProjectManagementCard(
                 .testTag("book_title_input")
         )
         Spacer(modifier = Modifier.height(12.dp))
-        FlowRow(
+        Row(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth()
         ) {
             FilledTonalButton(
                 onClick = onLoadProjectClick,
@@ -138,7 +133,9 @@ fun ProjectManagementCard(
                     containerColor = Color(0xFFE5E7EB),
                     contentColor = BookPalette.SlateText
                 ),
-                modifier = Modifier.testTag("load_project_button")
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("load_project_button")
             ) {
                 Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
@@ -150,7 +147,9 @@ fun ProjectManagementCard(
                     containerColor = BookPalette.AccentPurpleSoft,
                     contentColor = BookPalette.AccentPurpleText
                 ),
-                modifier = Modifier.testTag("save_project_button")
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("save_project_button")
             ) {
                 Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
@@ -167,8 +166,10 @@ fun CoverSectionCard(
     onIncludeCoverChange: (Boolean) -> Unit,
     onPickCoverClick: () -> Unit
 ) {
-    val coverBitmap: Bitmap? = remember(coverDataUri) {
-        coverDataUri?.let { ImageUtils.decodeDataUriToBitmap(it) }
+    val coverBitmap = if (includeCover && coverDataUri != null) {
+        rememberDataUriImageBitmap(dataUri = coverDataUri, maxSizePx = 640)
+    } else {
+        null
     }
 
     AccentSectionCard(accentColor = BookPalette.AccentBlue) {
@@ -239,7 +240,7 @@ fun CoverSectionCard(
                 if (coverBitmap != null) {
                     Spacer(modifier = Modifier.height(12.dp))
                     Image(
-                        bitmap = coverBitmap.asImageBitmap(),
+                        bitmap = coverBitmap,
                         contentDescription = stringResource(R.string.cd_cover_preview),
                         contentScale = ContentScale.Fit,
                         modifier = Modifier

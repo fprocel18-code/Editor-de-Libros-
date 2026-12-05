@@ -1,5 +1,6 @@
 package com.example.model
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.input.TextFieldValue
 import java.io.File
 import java.util.UUID
@@ -20,6 +21,7 @@ enum class ExportFormat(val extension: String, val mimeType: String, val label: 
     EPUB("epub", "application/epub+zip", "EPUB (eBook)")
 }
 
+@Immutable
 data class ChapterState(
     val id: String = UUID.randomUUID().toString(),
     val textValue: TextFieldValue = TextFieldValue(""),
@@ -40,6 +42,7 @@ data class ChapterState(
         }
 }
 
+@Immutable
 data class ExportResult(
     val file: File,
     val fileName: String,

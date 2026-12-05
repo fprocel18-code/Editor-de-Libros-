@@ -7,7 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -196,27 +196,25 @@ fun BookGeneratorScreen(
             )
         }
     ) { innerPadding ->
-        BoxWithConstraints(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
             contentAlignment = Alignment.TopCenter
         ) {
-            val horizontalPadding = if (maxWidth >= 600.dp) 24.dp else 14.dp
-
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 900.dp),
                 contentPadding = PaddingValues(
-                    start = horizontalPadding,
-                    end = horizontalPadding,
+                    start = 14.dp,
+                    end = 14.dp,
                     top = 8.dp,
                     bottom = 32.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                item(key = "project_card") {
+                item(key = "project_card", contentType = "project_card") {
                     ProjectManagementCard(
                         bookTitle = state.bookTitle,
                         onBookTitleChange = viewModel::updateBookTitle,
@@ -229,7 +227,7 @@ fun BookGeneratorScreen(
                     )
                 }
 
-                item(key = "cover_card") {
+                item(key = "cover_card", contentType = "cover_card") {
                     CoverSectionCard(
                         includeCover = state.includeCover,
                         coverDataUri = state.coverDataUri,
@@ -242,7 +240,7 @@ fun BookGeneratorScreen(
                     )
                 }
 
-                item(key = "font_card") {
+                item(key = "font_card", contentType = "font_card") {
                     FontConfigCard(
                         fontSizePt = state.fontSizePt,
                         estimatedPages = state.estimatedPages,
@@ -250,7 +248,7 @@ fun BookGeneratorScreen(
                     )
                 }
 
-                item(key = "find_replace_card") {
+                item(key = "find_replace_card", contentType = "find_replace_card") {
                     FindReplaceCard(
                         findText = state.findText,
                         replaceText = state.replaceText,
@@ -262,7 +260,7 @@ fun BookGeneratorScreen(
                     )
                 }
 
-                item(key = "prompts_card") {
+                item(key = "prompts_card", contentType = "prompts_card") {
                     PromptAutomationCard(
                         promptMode = state.promptMode,
                         onToggleDeletePrompts = viewModel::toggleDeletePrompts,
@@ -270,7 +268,7 @@ fun BookGeneratorScreen(
                     )
                 }
 
-                item(key = "chapters_header") {
+                item(key = "chapters_header", contentType = "chapters_header") {
                     AccentSectionCard(accentColor = BookPalette.AccentGreen) {
                         Text(
                             text = stringResource(R.string.section_chapters_title),
@@ -373,42 +371,57 @@ fun BookGeneratorScreen(
 
                 itemsIndexed(
                     items = state.chapters,
-                    key = { _, item -> item.id }
+                    key = { _, item -> item.id },
+                    contentType = { _, _ -> "chapter_card" }
                 ) { index, chapter ->
-                    ChapterCard(
-                        chapterIndex = index,
-                        chapter = chapter,
-                        onTextChange = { viewModel.updateChapterText(chapter.id, it) },
-                        onInsertCursorImage = {
-                            pendingSingleImageChapterId = chapter.id
+                    val chapterId = chapter.id
+                    val onTextChange = remember(chapterId) { { tv: androidx.compose.ui.text.input.TextFieldValue -> viewModel.updateChapterText(chapterId, tv) } }
+                    val onInsertCursor = remember(chapterId) {
+                        {
+                            pendingSingleImageChapterId = chapterId
                             singleImageLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
-                        },
-                        onLoadMultipleImages = {
-                            pendingMultiImageChapterId = chapter.id
+                        }
+                    }
+                    val onLoadMulti = remember(chapterId) {
+                        {
+                            pendingMultiImageChapterId = chapterId
                             multipleImagesLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
-                        },
-                        onInsertImageKeyTag = { key ->
-                            viewModel.insertImageKeyTagAtCursor(chapter.id, key)
-                        },
-                        onFullscreenClick = { viewModel.openFullscreen(chapter.id) },
-                        onAddAfterClick = { viewModel.addChapterAfter(chapter.id) },
-                        onDeleteClick = { viewModel.requestDeleteChapter(chapter.id) },
-                        onMarkA = { viewModel.setMarker(chapter.id, isMarkerA = true) },
-                        onMarkB = { viewModel.setMarker(chapter.id, isMarkerA = false) },
-                        onCopyAB = { viewModel.copyBetweenMarkers(context, chapter.id) }
+                        }
+                    }
+                    val onInsertTag = remember(chapterId) { { key: String -> viewModel.insertImageKeyTagAtCursor(chapterId, key) } }
+                    val onFullscreen = remember(chapterId) { { viewModel.openFullscreen(chapterId) } }
+                    val onAddAfter = remember(chapterId) { { viewModel.addChapterAfter(chapterId) } }
+                    val onDelete = remember(chapterId) { { viewModel.requestDeleteChapter(chapterId) } }
+                    val onMarkA = remember(chapterId) { { viewModel.setMarker(chapterId, isMarkerA = true) } }
+                    val onMarkB = remember(chapterId) { { viewModel.setMarker(chapterId, isMarkerA = false) } }
+                    val onCopyAB = remember(chapterId) { { viewModel.copyBetweenMarkers(context, chapterId) } }
+
+                    ChapterCard(
+                        chapterIndex = index,
+                        chapter = chapter,
+                        onTextChange = onTextChange,
+                        onInsertCursorImage = onInsertCursor,
+                        onLoadMultipleImages = onLoadMulti,
+                        onInsertImageKeyTag = onInsertTag,
+                        onFullscreenClick = onFullscreen,
+                        onAddAfterClick = onAddAfter,
+                        onDeleteClick = onDelete,
+                        onMarkA = onMarkA,
+                        onMarkB = onMarkB,
+                        onCopyAB = onCopyAB
                     )
                 }
 
-                item(key = "export_buttons") {
+                item(key = "export_buttons", contentType = "export_buttons") {
                     Spacer(modifier = Modifier.height(8.dp))
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         ExportActionButton(
                             format = ExportFormat.PDF,
@@ -418,7 +431,7 @@ fun BookGeneratorScreen(
                             onClick = { viewModel.exportBook(context, ExportFormat.PDF) },
                             modifier = Modifier
                                 .weight(1f, fill = true)
-                                .widthIn(min = 140.dp)
+                                .widthIn(min = 120.dp)
                                 .testTag("export_pdf_button")
                         )
                         ExportActionButton(
@@ -429,7 +442,7 @@ fun BookGeneratorScreen(
                             onClick = { viewModel.exportBook(context, ExportFormat.DOCX) },
                             modifier = Modifier
                                 .weight(1f, fill = true)
-                                .widthIn(min = 140.dp)
+                                .widthIn(min = 120.dp)
                                 .testTag("export_docx_button")
                         )
                         ExportActionButton(
@@ -440,7 +453,7 @@ fun BookGeneratorScreen(
                             onClick = { viewModel.exportBook(context, ExportFormat.EPUB) },
                             modifier = Modifier
                                 .weight(1f, fill = true)
-                                .widthIn(min = 140.dp)
+                                .widthIn(min = 120.dp)
                                 .testTag("export_epub_button")
                         )
                     }
@@ -545,8 +558,8 @@ private fun ExportActionButton(
             disabledContainerColor = color.copy(alpha = 0.6f),
             disabledContentColor = Color.White
         ),
-        elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
-        modifier = modifier.heightIn(min = 54.dp)
+        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
+        modifier = modifier.heightIn(min = 52.dp)
     ) {
         if (isExporting) {
             CircularProgressIndicator(

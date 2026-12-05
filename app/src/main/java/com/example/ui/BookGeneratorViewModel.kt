@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.ViewModel
@@ -29,6 +30,7 @@ import java.io.File
 import kotlin.math.max
 import kotlin.math.min
 
+@Immutable
 data class BookUiState(
     val bookTitle: String = "",
     val includeCover: Boolean = false,
@@ -80,7 +82,7 @@ class BookGeneratorViewModel : ViewModel() {
     fun setCoverImageFromUri(context: Context, uri: Uri) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                ImageUtils.uriToDataUri(context, uri, maxDimension = 1800)
+                ImageUtils.uriToDataUri(context, uri, maxDimension = 1280)
             }
             if (result != null) {
                 _uiState.update { state ->
@@ -242,11 +244,13 @@ class BookGeneratorViewModel : ViewModel() {
     fun updateChapterText(chapterId: String, newValue: TextFieldValue) {
         _uiState.update { state ->
             val mode = state.promptMode
+            var textDidChange = false
             val updatedChapters = state.chapters.map { chapter ->
                 if (chapter.id != chapterId) {
                     chapter
                 } else {
                     val textChanged = newValue.text != chapter.textValue.text
+                    if (textChanged) textDidChange = true
                     if (textChanged && mode != PromptAutomationMode.NONE) {
                         val (processedText, newCursor) = BookTextProcessor.processPromptsInText(
                             text = newValue.text,
@@ -267,12 +271,16 @@ class BookGeneratorViewModel : ViewModel() {
                     }
                 }
             }
-            val pages = BookTextProcessor.calculateEstimatedPages(
-                chapters = updatedChapters,
-                fontSizePt = state.fontSizePt,
-                includeCover = state.includeCover,
-                coverDataUri = state.coverDataUri
-            )
+            val pages = if (textDidChange) {
+                BookTextProcessor.calculateEstimatedPages(
+                    chapters = updatedChapters,
+                    fontSizePt = state.fontSizePt,
+                    includeCover = state.includeCover,
+                    coverDataUri = state.coverDataUri
+                )
+            } else {
+                state.estimatedPages
+            }
             state.copy(chapters = updatedChapters, estimatedPages = pages)
         }
     }
