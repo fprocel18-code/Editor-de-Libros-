@@ -47,10 +47,21 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug --stacktrace
 
-      - name: Upload APK
+      - name: Build Optimized Release APK (Recommended for low-end / armeabi-v7a devices)
+        run: ./gradlew :app:assembleRelease --stacktrace
+
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: Android-Debug-APK
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Optimized Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Android-Release-APK
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14

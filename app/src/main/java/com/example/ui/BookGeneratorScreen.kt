@@ -6,11 +6,10 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,10 +41,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -57,9 +54,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -74,7 +73,9 @@ import com.example.R
 import com.example.model.ExportFormat
 import com.example.model.ExportResult
 import com.example.ui.components.AccentSectionCard
+import com.example.ui.components.ActionChipButton
 import com.example.ui.components.ChapterCard
+import com.example.ui.components.CompactTextField
 import com.example.ui.components.CoverSectionCard
 import com.example.ui.components.FindReplaceCard
 import com.example.ui.components.FontConfigCard
@@ -83,7 +84,7 @@ import com.example.ui.components.ProjectManagementCard
 import com.example.ui.components.PromptAutomationCard
 import com.example.ui.theme.BookPalette
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BookGeneratorScreen(
     viewModel: BookGeneratorViewModel = viewModel()
@@ -95,6 +96,7 @@ fun BookGeneratorScreen(
     var pendingSingleImageChapterId by remember { mutableStateOf<String?>(null) }
     var pendingMultiImageChapterId by remember { mutableStateOf<String?>(null) }
     var pendingSaveExportResult by remember { mutableStateOf<ExportResult?>(null) }
+    var activeEditingChapterId by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage
@@ -275,63 +277,58 @@ fun BookGeneratorScreen(
                             style = MaterialTheme.typography.titleLarge
                         )
                         Spacer(modifier = Modifier.height(12.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Column(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
+                                    .fillMaxWidth()
                                     .background(Color(0xFFF9FAFB), RoundedCornerShape(8.dp))
                                     .border(1.dp, Color(0xFFD1D5DB), RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
                             ) {
                                 Text(
                                     text = stringResource(R.string.label_batch_count),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = BookPalette.MutedText
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                OutlinedTextField(
+                                Spacer(modifier = Modifier.width(8.dp))
+                                CompactTextField(
                                     value = state.batchCountText,
                                     onValueChange = viewModel::updateBatchCount,
-                                    singleLine = true,
+                                    placeholder = "5",
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     modifier = Modifier
-                                        .width(68.dp)
+                                        .width(64.dp)
                                         .testTag("batch_count_input")
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                FilledTonalButton(
+                                Spacer(modifier = Modifier.width(8.dp))
+                                ActionChipButton(
+                                    text = stringResource(R.string.action_add_batch),
+                                    icon = Icons.Filled.Add,
+                                    containerColor = BookPalette.AccentGreenSoft,
+                                    contentColor = BookPalette.AccentGreenText,
                                     onClick = viewModel::addMultipleChapters,
-                                    colors = ButtonDefaults.filledTonalButtonColors(
-                                        containerColor = BookPalette.AccentGreenSoft,
-                                        contentColor = BookPalette.AccentGreenText
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                    modifier = Modifier.testTag("add_batch_button")
-                                ) {
-                                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(stringResource(R.string.action_add_batch), fontWeight = FontWeight.Bold)
-                                }
+                                    minHeightDp = 44,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("add_batch_button")
+                                )
                             }
 
-                            FilledTonalButton(
+                            ActionChipButton(
+                                text = stringResource(R.string.action_add_end),
+                                icon = Icons.Filled.Add,
+                                containerColor = BookPalette.AccentBlueSoft,
+                                contentColor = BookPalette.AccentBlueText,
                                 onClick = viewModel::addChapterAtEnd,
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = BookPalette.AccentBlueSoft,
-                                    contentColor = BookPalette.AccentBlueText
-                                ),
+                                minHeightDp = 46,
                                 modifier = Modifier
-                                    .heightIn(min = 48.dp)
+                                    .fillMaxWidth()
                                     .testTag("add_chapter_end_button")
-                            ) {
-                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(stringResource(R.string.action_add_end), fontWeight = FontWeight.Bold)
-                            }
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(12.dp))
@@ -393,7 +390,14 @@ fun BookGeneratorScreen(
                         }
                     }
                     val onInsertTag = remember(chapterId) { { key: String -> viewModel.insertImageKeyTagAtCursor(chapterId, key) } }
-                    val onFullscreen = remember(chapterId) { { viewModel.openFullscreen(chapterId) } }
+                    val onActivateEdit = remember(chapterId) { { activeEditingChapterId = chapterId } }
+                    val onFinishEdit = remember(chapterId) { { if (activeEditingChapterId == chapterId) activeEditingChapterId = null } }
+                    val onFullscreen = remember(chapterId) {
+                        {
+                            activeEditingChapterId = null
+                            viewModel.openFullscreen(chapterId)
+                        }
+                    }
                     val onAddAfter = remember(chapterId) { { viewModel.addChapterAfter(chapterId) } }
                     val onDelete = remember(chapterId) { { viewModel.requestDeleteChapter(chapterId) } }
                     val onMarkA = remember(chapterId) { { viewModel.setMarker(chapterId, isMarkerA = true) } }
@@ -403,6 +407,9 @@ fun BookGeneratorScreen(
                     ChapterCard(
                         chapterIndex = index,
                         chapter = chapter,
+                        isEditing = activeEditingChapterId == chapterId,
+                        onActivateEdit = onActivateEdit,
+                        onFinishEdit = onFinishEdit,
                         onTextChange = onTextChange,
                         onInsertCursorImage = onInsertCursor,
                         onLoadMultipleImages = onLoadMulti,
@@ -418,10 +425,9 @@ fun BookGeneratorScreen(
 
                 item(key = "export_buttons", contentType = "export_buttons") {
                     Spacer(modifier = Modifier.height(8.dp))
-                    FlowRow(
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         ExportActionButton(
                             format = ExportFormat.PDF,
@@ -430,8 +436,7 @@ fun BookGeneratorScreen(
                             enabled = state.exportingFormat == null,
                             onClick = { viewModel.exportBook(context, ExportFormat.PDF) },
                             modifier = Modifier
-                                .weight(1f, fill = true)
-                                .widthIn(min = 120.dp)
+                                .weight(1f)
                                 .testTag("export_pdf_button")
                         )
                         ExportActionButton(
@@ -441,8 +446,7 @@ fun BookGeneratorScreen(
                             enabled = state.exportingFormat == null,
                             onClick = { viewModel.exportBook(context, ExportFormat.DOCX) },
                             modifier = Modifier
-                                .weight(1f, fill = true)
-                                .widthIn(min = 120.dp)
+                                .weight(1f)
                                 .testTag("export_docx_button")
                         )
                         ExportActionButton(
@@ -452,8 +456,7 @@ fun BookGeneratorScreen(
                             enabled = state.exportingFormat == null,
                             onClick = { viewModel.exportBook(context, ExportFormat.EPUB) },
                             modifier = Modifier
-                                .weight(1f, fill = true)
-                                .widthIn(min = 120.dp)
+                                .weight(1f)
                                 .testTag("export_epub_button")
                         )
                     }

@@ -65,4 +65,5 @@
     <string name="action_save_device">Guardar archivo</string>
     <string name="action_share_file">Compartir / Abrir</string>
     <string name="export_ready_title">Archivo generado</string>
+    <string name="action_done_editing">Listo</string>
 </resources>

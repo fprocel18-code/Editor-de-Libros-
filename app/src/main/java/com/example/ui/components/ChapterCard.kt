@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,7 +9,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -38,8 +37,6 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Place
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -48,12 +45,16 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -73,6 +74,9 @@ import com.example.util.rememberDataUriImageBitmap
 fun ChapterCard(
     chapterIndex: Int,
     chapter: ChapterState,
+    isEditing: Boolean,
+    onActivateEdit: () -> Unit,
+    onFinishEdit: () -> Unit,
     onTextChange: (TextFieldValue) -> Unit,
     onInsertCursorImage: () -> Unit,
     onLoadMultipleImages: () -> Unit,
@@ -86,148 +90,127 @@ fun ChapterCard(
 ) {
     val thumbnails = remember(chapter.images) { chapter.uniqueImageThumbnails }
 
-    Surface(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("chapter_card_${chapterIndex + 1}"),
-        shape = RoundedCornerShape(10.dp),
-        color = Color(0xFFF9FAFB),
-        border = BorderStroke(1.dp, BookPalette.SubtleBorder)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFFF9FAFB))
+            .border(1.dp, BookPalette.SubtleBorder, RoundedCornerShape(10.dp))
+            .padding(14.dp)
+            .testTag("chapter_card_${chapterIndex + 1}")
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "${stringResource(R.string.label_chapter_prefix)} ${chapterIndex + 1}",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = BookPalette.SlateText
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton(
-                        onClick = onFullscreenClick,
-                        colors = IconButtonDefaults.iconButtonColors(
-                            containerColor = Color(0xFFE5E7EB),
-                            contentColor = BookPalette.SlateText
-                        ),
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("fullscreen_chapter_${chapterIndex + 1}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Fullscreen,
-                            contentDescription = stringResource(R.string.cd_fullscreen)
-                        )
-                    }
-                    IconButton(
-                        onClick = onAddAfterClick,
-                        colors = IconButtonDefaults.iconButtonColors(
-                            containerColor = BookPalette.AccentBlueSoft,
-                            contentColor = BookPalette.AccentBlueText
-                        ),
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("add_after_chapter_${chapterIndex + 1}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Add,
-                            contentDescription = stringResource(R.string.cd_add_chapter_after)
-                        )
-                    }
-                    IconButton(
-                        onClick = onDeleteClick,
-                        colors = IconButtonDefaults.iconButtonColors(
-                            containerColor = Color(0xFFFEE2E2),
-                            contentColor = BookPalette.ExportRed
-                        ),
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("delete_chapter_${chapterIndex + 1}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Delete,
-                            contentDescription = stringResource(R.string.cd_delete_chapter)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilledTonalButton(
-                    onClick = onInsertCursorImage,
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = BookPalette.AccentEmeraldSoft,
-                        contentColor = BookPalette.AccentEmeraldText
-                    ),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("insert_cursor_image_${chapterIndex + 1}")
-                ) {
-                    Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = stringResource(R.string.action_insert_cursor),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                FilledTonalButton(
-                    onClick = onLoadMultipleImages,
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = BookPalette.AccentIndigoSoft,
-                        contentColor = BookPalette.AccentIndigoText
-                    ),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("load_multiple_images_${chapterIndex + 1}")
-                ) {
-                    Icon(Icons.Filled.Collections, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = stringResource(R.string.action_load_multiple),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            if (thumbnails.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                ChapterImagesStrip(
-                    thumbnails = thumbnails,
-                    onImageClick = onInsertImageKeyTag
-                )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-            QuickMarkersBar(
-                markerA = chapter.markerA,
-                markerB = chapter.markerB,
-                onMarkA = onMarkA,
-                onMarkB = onMarkB,
-                onCopyAB = onCopyAB
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "${stringResource(R.string.label_chapter_prefix)} ${chapterIndex + 1}",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = BookPalette.SlateText
             )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (isEditing) {
+                    ActionChipButton(
+                        text = stringResource(R.string.action_done_editing),
+                        icon = Icons.Filled.Check,
+                        containerColor = BookPalette.AccentGreenSoft,
+                        contentColor = BookPalette.AccentGreenText,
+                        onClick = onFinishEdit,
+                        minHeightDp = 36
+                    )
+                }
+                SmallSquareActionIcon(
+                    icon = Icons.Filled.Fullscreen,
+                    contentDescription = stringResource(R.string.cd_fullscreen),
+                    containerColor = Color(0xFFE5E7EB),
+                    contentColor = BookPalette.SlateText,
+                    onClick = onFullscreenClick,
+                    modifier = Modifier.testTag("fullscreen_chapter_${chapterIndex + 1}")
+                )
+                SmallSquareActionIcon(
+                    icon = Icons.Filled.Add,
+                    contentDescription = stringResource(R.string.cd_add_chapter_after),
+                    containerColor = BookPalette.AccentBlueSoft,
+                    contentColor = BookPalette.AccentBlueText,
+                    onClick = onAddAfterClick,
+                    modifier = Modifier.testTag("add_after_chapter_${chapterIndex + 1}")
+                )
+                SmallSquareActionIcon(
+                    icon = Icons.Filled.Delete,
+                    contentDescription = stringResource(R.string.cd_delete_chapter),
+                    containerColor = Color(0xFFFEE2E2),
+                    contentColor = BookPalette.ExportRed,
+                    onClick = onDeleteClick,
+                    modifier = Modifier.testTag("delete_chapter_${chapterIndex + 1}")
+                )
+            }
+        }
 
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ActionChipButton(
+                text = stringResource(R.string.action_insert_cursor),
+                icon = Icons.Filled.AddPhotoAlternate,
+                containerColor = BookPalette.AccentEmeraldSoft,
+                contentColor = BookPalette.AccentEmeraldText,
+                onClick = onInsertCursorImage,
+                minHeightDp = 42,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("insert_cursor_image_${chapterIndex + 1}")
+            )
+            ActionChipButton(
+                text = stringResource(R.string.action_load_multiple),
+                icon = Icons.Filled.Collections,
+                containerColor = BookPalette.AccentIndigoSoft,
+                contentColor = BookPalette.AccentIndigoText,
+                onClick = onLoadMultipleImages,
+                minHeightDp = 42,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("load_multiple_images_${chapterIndex + 1}")
+            )
+        }
+
+        if (thumbnails.isNotEmpty()) {
             Spacer(modifier = Modifier.height(10.dp))
-            LightweightChapterTextBox(
+            ChapterImagesStrip(
+                thumbnails = thumbnails,
+                onImageClick = onInsertImageKeyTag
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        QuickMarkersBar(
+            markerA = chapter.markerA,
+            markerB = chapter.markerB,
+            onMarkA = onMarkA,
+            onMarkB = onMarkB,
+            onCopyAB = onCopyAB
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+        if (isEditing) {
+            ActiveChapterEditorBox(
                 value = chapter.textValue,
                 onValueChange = onTextChange,
                 placeholder = stringResource(R.string.hint_chapter_editor),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(190.dp)
+                    .testTag("chapter_editor_${chapterIndex + 1}")
+            )
+        } else {
+            InactiveChapterPreviewBox(
+                text = chapter.textValue.text,
+                placeholder = stringResource(R.string.hint_chapter_editor),
+                onClick = onActivateEdit,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(190.dp)
@@ -238,17 +221,93 @@ fun ChapterCard(
 }
 
 @Composable
-private fun LightweightChapterTextBox(
+private fun SmallSquareActionIcon(
+    icon: ImageVector,
+    contentDescription: String,
+    containerColor: Color,
+    contentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .size(40.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(containerColor)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = contentColor,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun InactiveChapterPreviewBox(
+    text: String,
+    placeholder: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val previewSlice = remember(text) {
+        if (text.length > 700) text.substring(0, 700) else text
+    }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.White)
+            .border(1.dp, Color(0xFFD1D5DB), RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(12.dp)
+    ) {
+        if (previewSlice.isEmpty()) {
+            Text(
+                text = placeholder,
+                style = TextStyle(
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    color = Color(0xFF9CA3AF)
+                )
+            )
+        } else {
+            Text(
+                text = previewSlice,
+                maxLines = 8,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    color = BookPalette.SlateText
+                )
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActiveChapterEditorBox(
     value: TextFieldValue,
     onValueChange: (TextFieldValue) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier
 ) {
     val editorScrollState = rememberScrollState()
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+    }
+
     Box(
         modifier = modifier
             .background(Color.White, RoundedCornerShape(8.dp))
-            .border(1.dp, Color(0xFFD1D5DB), RoundedCornerShape(8.dp))
+            .border(2.dp, BookPalette.AccentBlue, RoundedCornerShape(8.dp))
             .padding(12.dp)
     ) {
         if (value.text.isEmpty()) {
@@ -274,6 +333,7 @@ private fun LightweightChapterTextBox(
             cursorBrush = SolidColor(BookPalette.HeaderNavy),
             modifier = Modifier
                 .fillMaxSize()
+                .focusRequester(focusRequester)
                 .verticalScroll(editorScrollState)
         )
     }
@@ -397,42 +457,30 @@ fun QuickMarkersBar(
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FilledTonalButton(
+            ActionChipButton(
+                text = stringResource(R.string.action_mark_a),
+                icon = Icons.Filled.Place,
+                containerColor = Color(0xFFC7D2FE),
+                contentColor = BookPalette.AccentIndigoText,
                 onClick = onMarkA,
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = Color(0xFFC7D2FE),
-                    contentColor = BookPalette.AccentIndigoText
-                ),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-            ) {
-                Icon(Icons.Filled.Place, contentDescription = null, modifier = Modifier.size(14.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(stringResource(R.string.action_mark_a), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
-            FilledTonalButton(
+                minHeightDp = 36
+            )
+            ActionChipButton(
+                text = stringResource(R.string.action_mark_b),
+                icon = Icons.Filled.Place,
+                containerColor = Color(0xFFC7D2FE),
+                contentColor = BookPalette.AccentIndigoText,
                 onClick = onMarkB,
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = Color(0xFFC7D2FE),
-                    contentColor = BookPalette.AccentIndigoText
-                ),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-            ) {
-                Icon(Icons.Filled.Place, contentDescription = null, modifier = Modifier.size(14.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(stringResource(R.string.action_mark_b), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
-            FilledTonalButton(
+                minHeightDp = 36
+            )
+            ActionChipButton(
+                text = stringResource(R.string.action_copy_ab),
+                icon = Icons.Filled.ContentCopy,
+                containerColor = BookPalette.AccentGreenSoft,
+                contentColor = BookPalette.AccentGreenText,
                 onClick = onCopyAB,
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = BookPalette.AccentGreenSoft,
-                    contentColor = BookPalette.AccentGreenText
-                ),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-            ) {
-                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(stringResource(R.string.action_copy_ab), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
+                minHeightDp = 36
+            )
         }
     }
 }
@@ -474,18 +522,15 @@ fun FullscreenChapterEditorScreen(
                     color = BookPalette.HeaderNavy,
                     fontWeight = FontWeight.Bold
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ActionChipButton(
+                        text = stringResource(R.string.action_insert_cursor),
+                        icon = Icons.Filled.AddPhotoAlternate,
+                        containerColor = BookPalette.AccentEmeraldSoft,
+                        contentColor = BookPalette.AccentEmeraldText,
                         onClick = onInsertCursorImage,
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = BookPalette.AccentEmeraldSoft,
-                            contentColor = BookPalette.AccentEmeraldText
-                        )
-                    ) {
-                        Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(stringResource(R.string.action_insert_cursor), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
+                        minHeightDp = 40
+                    )
                     IconButton(
                         onClick = onClose,
                         colors = IconButtonDefaults.iconButtonColors(

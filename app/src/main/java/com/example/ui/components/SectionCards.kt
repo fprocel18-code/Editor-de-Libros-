@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AddPhotoAlternate
@@ -26,16 +28,10 @@ import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -44,15 +40,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.PromptAutomationMode
 import com.example.ui.theme.BookPalette
+import com.example.ui.theme.PlusJakartaSansFamily
 import com.example.util.rememberDataUriImageBitmap
 import kotlin.math.roundToInt
 
@@ -62,26 +63,135 @@ fun AccentSectionCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = BookPalette.CardSurface),
-        border = BorderStroke(1.dp, BookPalette.SubtleBorder),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(BookPalette.CardSurface)
+            .border(1.dp, BookPalette.SubtleBorder, RoundedCornerShape(12.dp))
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .background(accentColor)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .background(accentColor)
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            content = content
+        )
+    }
+}
+
+@Composable
+fun ActionChipButton(
+    text: String,
+    icon: ImageVector?,
+    containerColor: Color,
+    contentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    minHeightDp: Int = 44
+) {
+    Row(
+        modifier = modifier
+            .heightIn(min = minHeightDp.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(containerColor)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(16.dp)
             )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                content = content
+            Spacer(modifier = Modifier.width(6.dp))
+        }
+        Text(
+            text = text,
+            color = contentColor,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+fun CompactTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    label: String? = null,
+    leadingIcon: ImageVector? = null,
+    leadingTint: Color = BookPalette.HeaderNavy,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    borderColor: Color = Color(0xFFD1D5DB)
+) {
+    Column(modifier = modifier) {
+        if (label != null) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                color = BookPalette.SlateText,
+                modifier = Modifier.padding(bottom = 4.dp)
             )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .background(Color.White, RoundedCornerShape(8.dp))
+                .border(1.dp, borderColor, RoundedCornerShape(8.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = leadingTint,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+            }
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = TextStyle(
+                            fontFamily = PlusJakartaSansFamily,
+                            fontSize = 14.sp,
+                            color = Color(0xFF9CA3AF)
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    keyboardOptions = keyboardOptions,
+                    textStyle = TextStyle(
+                        fontFamily = PlusJakartaSansFamily,
+                        fontSize = 14.sp,
+                        color = BookPalette.SlateText
+                    ),
+                    cursorBrush = SolidColor(BookPalette.HeaderNavy),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
 }
@@ -106,18 +216,13 @@ fun ProjectManagementCard(
             color = BookPalette.MutedText
         )
         Spacer(modifier = Modifier.height(12.dp))
-        OutlinedTextField(
+        CompactTextField(
             value = bookTitle,
             onValueChange = onBookTitleChange,
-            placeholder = { Text(stringResource(R.string.hint_book_title)) },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.MenuBook,
-                    contentDescription = null,
-                    tint = BookPalette.AccentPurple
-                )
-            },
-            singleLine = true,
+            placeholder = stringResource(R.string.hint_book_title),
+            leadingIcon = Icons.AutoMirrored.Filled.MenuBook,
+            leadingTint = BookPalette.AccentPurple,
+            borderColor = Color(0xFFD8B4FE),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("book_title_input")
@@ -127,34 +232,28 @@ fun ProjectManagementCard(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            FilledTonalButton(
+            ActionChipButton(
+                text = stringResource(R.string.action_load),
+                icon = Icons.Filled.FolderOpen,
+                containerColor = Color(0xFFE5E7EB),
+                contentColor = BookPalette.SlateText,
                 onClick = onLoadProjectClick,
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = Color(0xFFE5E7EB),
-                    contentColor = BookPalette.SlateText
-                ),
+                minHeightDp = 48,
                 modifier = Modifier
                     .weight(1f)
                     .testTag("load_project_button")
-            ) {
-                Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.action_load), fontWeight = FontWeight.Bold)
-            }
-            FilledTonalButton(
+            )
+            ActionChipButton(
+                text = stringResource(R.string.action_save),
+                icon = Icons.Filled.Save,
+                containerColor = BookPalette.AccentPurpleSoft,
+                contentColor = BookPalette.AccentPurpleText,
                 onClick = onSaveProjectClick,
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = BookPalette.AccentPurpleSoft,
-                    contentColor = BookPalette.AccentPurpleText
-                ),
+                minHeightDp = 48,
                 modifier = Modifier
                     .weight(1f)
                     .testTag("save_project_button")
-            ) {
-                Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.action_save), fontWeight = FontWeight.Bold)
-            }
+            )
         }
     }
 }
@@ -213,29 +312,19 @@ fun CoverSectionCard(
                     .padding(14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                FilledTonalButton(
+                ActionChipButton(
+                    text = if (coverBitmap == null) {
+                        stringResource(R.string.action_select_cover)
+                    } else {
+                        stringResource(R.string.action_change_cover)
+                    },
+                    icon = Icons.Filled.AddPhotoAlternate,
+                    containerColor = BookPalette.AccentBlueSoft,
+                    contentColor = BookPalette.AccentBlueText,
                     onClick = onPickCoverClick,
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = BookPalette.AccentBlueSoft,
-                        contentColor = BookPalette.AccentBlueText
-                    ),
+                    minHeightDp = 48,
                     modifier = Modifier.testTag("pick_cover_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.AddPhotoAlternate,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (coverBitmap == null) {
-                            stringResource(R.string.action_select_cover)
-                        } else {
-                            stringResource(R.string.action_change_cover)
-                        },
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                )
 
                 if (coverBitmap != null) {
                     Spacer(modifier = Modifier.height(12.dp))
@@ -357,23 +446,21 @@ fun FindReplaceCard(
             color = BookPalette.MutedText
         )
         Spacer(modifier = Modifier.height(12.dp))
-        OutlinedTextField(
+        CompactTextField(
             value = findText,
             onValueChange = onFindTextChange,
-            label = { Text(stringResource(R.string.label_find_text)) },
-            placeholder = { Text(stringResource(R.string.hint_find_text)) },
-            singleLine = true,
+            label = stringResource(R.string.label_find_text),
+            placeholder = stringResource(R.string.hint_find_text),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("find_text_input")
         )
         Spacer(modifier = Modifier.height(10.dp))
-        OutlinedTextField(
+        CompactTextField(
             value = replaceText,
             onValueChange = onReplaceTextChange,
-            label = { Text(stringResource(R.string.label_replace_text)) },
-            placeholder = { Text(stringResource(R.string.hint_replace_text)) },
-            singleLine = true,
+            label = stringResource(R.string.label_replace_text),
+            placeholder = stringResource(R.string.hint_replace_text),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("replace_text_input")
@@ -399,21 +486,17 @@ fun FindReplaceCard(
             )
         }
         Spacer(modifier = Modifier.height(8.dp))
-        Button(
+        ActionChipButton(
+            text = stringResource(R.string.action_replace_all),
+            icon = Icons.Filled.FindReplace,
+            containerColor = BookPalette.AccentOrangeSoft,
+            contentColor = BookPalette.AccentOrangeText,
             onClick = onReplaceAllClick,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = BookPalette.AccentOrangeSoft,
-                contentColor = BookPalette.AccentOrangeText
-            ),
+            minHeightDp = 48,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
                 .testTag("replace_all_button")
-        ) {
-            Icon(Icons.Filled.FindReplace, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(stringResource(R.string.action_replace_all), fontWeight = FontWeight.Bold)
-        }
+        )
     }
 }
 
