@@ -20,11 +20,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
@@ -69,12 +67,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,29 +79,22 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.domain.BookTextProcessor
 import com.example.model.ChapterState
-import com.example.model.SaveStatus
+import com.example.ui.ActiveEditorUiState
 import com.example.ui.components.ChapterImagesDialog
 import com.example.ui.components.SaveStatusPill
-import com.example.ui.editor.BookMarkdownVisualTransformation
+import com.example.ui.editor.BookMarkdownEditorField
 import com.example.ui.theme.BookPalette
-import com.example.ui.theme.PlusJakartaSansFamily
-import kotlin.math.roundToInt
 
 @Composable
 fun ChapterEditorScreen(
-    chapterIndex: Int,
-    chapter: ChapterState,
-    fontSizePt: Int,
-    saveStatus: SaveStatus,
-    toolbarVisible: Boolean,
-    canUndo: Boolean,
-    canRedo: Boolean,
+    editorState: ActiveEditorUiState,
     snackbarHostState: SnackbarHostState,
     onBackClick: () -> Unit,
     onUndoClick: () -> Unit,
     onRedoClick: () -> Unit,
     onToggleToolbar: () -> Unit,
     onTextChange: (TextFieldValue) -> Unit,
+    onSelectionChange: (TextRange) -> Unit,
     onApplyTransform: ((TextFieldValue) -> TextFieldValue) -> Unit,
     onInsertCursorImage: () -> Unit,
     onLoadMultipleImages: () -> Unit,
@@ -124,18 +113,12 @@ fun ChapterEditorScreen(
     var showImagesMenu by remember { mutableStateOf(false) }
     var showMarkersMenu by remember { mutableStateOf(false) }
 
-    val chapterTitle = remember(chapter.customTitle, chapter.textValue.text, chapterIndex) {
-        chapter.customTitle.ifBlank {
-            BookTextProcessor.extractFirstHeadingTitle(
-                chapter.textValue.text,
-                "Capítulo ${chapterIndex + 1}"
-            )
-        }
+    val editorFontSp = remember(editorState.fontSizePt) { (editorState.fontSizePt + 3).coerceIn(14, 24) }
+    val thumbnails = remember(editorState.images) {
+        ChapterState(images = editorState.images).uniqueImageThumbnails
     }
-
-    val editorFontSp = remember(fontSizePt) { (fontSizePt + 3).coerceIn(14, 24) }
-    val visualTransformation = remember(fontSizePt) { BookMarkdownVisualTransformation(fontSizePt) }
-    val thumbnails = remember(chapter.images) { chapter.uniqueImageThumbnails }
+    val uniqueImgCount = thumbnails.size
+    val hintText = stringResource(R.string.hint_chapter_editor)
 
     Scaffold(
         containerColor = BookPalette.EditorSurface,
@@ -176,37 +159,37 @@ fun ChapterEditorScreen(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = chapterTitle,
+                        text = editorState.resolvedTitle,
                         style = MaterialTheme.typography.titleMedium,
                         color = BookPalette.InkPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(2.dp))
-                    SaveStatusPill(status = saveStatus)
+                    SaveStatusPill(status = editorState.saveStatus)
                 }
 
                 IconButton(
                     onClick = onUndoClick,
-                    enabled = canUndo,
+                    enabled = editorState.canUndo,
                     modifier = Modifier.testTag("editor_undo_button")
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Undo,
                         contentDescription = stringResource(R.string.cd_undo),
-                        tint = if (canUndo) BookPalette.InkPrimary else BookPalette.SubtleInk
+                        tint = if (editorState.canUndo) BookPalette.InkPrimary else BookPalette.SubtleInk
                     )
                 }
 
                 IconButton(
                     onClick = onRedoClick,
-                    enabled = canRedo,
+                    enabled = editorState.canRedo,
                     modifier = Modifier.testTag("editor_redo_button")
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Redo,
                         contentDescription = stringResource(R.string.cd_redo),
-                        tint = if (canRedo) BookPalette.InkPrimary else BookPalette.SubtleInk
+                        tint = if (editorState.canRedo) BookPalette.InkPrimary else BookPalette.SubtleInk
                     )
                 }
 
@@ -215,7 +198,7 @@ fun ChapterEditorScreen(
                     modifier = Modifier.testTag("editor_toggle_toolbar_button")
                 ) {
                     Icon(
-                        imageVector = if (toolbarVisible) {
+                        imageVector = if (editorState.toolbarVisible) {
                             Icons.Filled.KeyboardArrowUp
                         } else {
                             Icons.Filled.KeyboardArrowDown
@@ -249,7 +232,7 @@ fun ChapterEditorScreen(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("${stringResource(R.string.label_loaded_images)} (${thumbnails.size})") },
+                            text = { Text("${stringResource(R.string.label_loaded_images)} ($uniqueImgCount)") },
                             leadingIcon = { Icon(Icons.Filled.Image, contentDescription = null) },
                             onClick = {
                                 showOverflowMenu = false
@@ -272,7 +255,7 @@ fun ChapterEditorScreen(
                         DropdownMenuItem(
                             text = {
                                 Text(
-                                    if (toolbarVisible) {
+                                    if (editorState.toolbarVisible) {
                                         stringResource(R.string.editor_menu_hide_bars)
                                     } else {
                                         stringResource(R.string.editor_menu_show_bars)
@@ -281,7 +264,11 @@ fun ChapterEditorScreen(
                             },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = if (toolbarVisible) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                                    imageVector = if (editorState.toolbarVisible) {
+                                        Icons.Filled.KeyboardArrowUp
+                                    } else {
+                                        Icons.Filled.KeyboardArrowDown
+                                    },
                                     contentDescription = null
                                 )
                             },
@@ -297,7 +284,7 @@ fun ChapterEditorScreen(
             HorizontalDivider(color = BookPalette.SubtleBorder)
 
             // Collapsible compact formatting & tools strip
-            AnimatedVisibility(visible = toolbarVisible) {
+            AnimatedVisibility(visible = editorState.toolbarVisible) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
@@ -308,7 +295,6 @@ fun ChapterEditorScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Style dropdown (#, ##, ###, Normal)
                         Box {
                             ToolbarChip(
                                 label = stringResource(R.string.editor_tool_style),
@@ -378,7 +364,6 @@ fun ChapterEditorScreen(
                             modifier = Modifier.testTag("editor_code_button")
                         )
 
-                        // Blocks dropdown (Lists, Quote, Table, HR)
                         Box {
                             ToolbarChip(
                                 label = stringResource(R.string.editor_tool_blocks),
@@ -438,12 +423,11 @@ fun ChapterEditorScreen(
                             }
                         }
 
-                        // Images dropdown
                         Box {
-                            val imgLabel = if (thumbnails.isEmpty()) {
+                            val imgLabel = if (uniqueImgCount == 0) {
                                 stringResource(R.string.editor_tool_images)
                             } else {
-                                "${stringResource(R.string.editor_tool_images)} (${thumbnails.size})"
+                                "${stringResource(R.string.editor_tool_images)} ($uniqueImgCount)"
                             }
                             ToolbarChip(
                                 label = imgLabel,
@@ -472,7 +456,7 @@ fun ChapterEditorScreen(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("${stringResource(R.string.label_loaded_images)} (${thumbnails.size})") },
+                                    text = { Text("${stringResource(R.string.label_loaded_images)} ($uniqueImgCount)") },
                                     leadingIcon = { Icon(Icons.Filled.Image, contentDescription = null) },
                                     onClick = {
                                         showImagesMenu = false
@@ -482,19 +466,18 @@ fun ChapterEditorScreen(
                             }
                         }
 
-                        // Quick Markers A/B dropdown
                         Box {
                             val markerLabel = when {
-                                chapter.markerA != null && chapter.markerB != null ->
-                                    "A:${chapter.markerA} B:${chapter.markerB}"
-                                chapter.markerA != null -> "A:${chapter.markerA}"
-                                chapter.markerB != null -> "B:${chapter.markerB}"
+                                editorState.markerA != null && editorState.markerB != null ->
+                                    "A:${editorState.markerA} B:${editorState.markerB}"
+                                editorState.markerA != null -> "A:${editorState.markerA}"
+                                editorState.markerB != null -> "B:${editorState.markerB}"
                                 else -> stringResource(R.string.editor_tool_markers)
                             }
                             ToolbarChip(
                                 label = markerLabel,
                                 icon = Icons.Filled.Bookmark,
-                                highlighted = chapter.markerA != null || chapter.markerB != null,
+                                highlighted = editorState.markerA != null || editorState.markerB != null,
                                 onClick = { showMarkersMenu = true },
                                 modifier = Modifier.testTag("editor_markers_menu_button")
                             )
@@ -502,8 +485,8 @@ fun ChapterEditorScreen(
                                 expanded = showMarkersMenu,
                                 onDismissRequest = { showMarkersMenu = false }
                             ) {
-                                val aPos = chapter.markerA?.let { "Pos $it" } ?: "Sin definir"
-                                val bPos = chapter.markerB?.let { "Pos $it" } ?: "Sin definir"
+                                val aPos = editorState.markerA?.let { "Pos $it" } ?: "Sin definir"
+                                val bPos = editorState.markerB?.let { "Pos $it" } ?: "Sin definir"
                                 DropdownMenuItem(
                                     text = { Text("${stringResource(R.string.action_mark_a)} ($aPos)") },
                                     leadingIcon = { Icon(Icons.Filled.Place, contentDescription = null) },
@@ -536,46 +519,25 @@ fun ChapterEditorScreen(
                 }
             }
 
-            // Spacious, distraction-free writing canvas
+            // Hardware-accelerated DynamicLayout native editor canvas for 60fps scroll & typing
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
                 contentAlignment = Alignment.TopCenter
             ) {
-                Box(
+                BookMarkdownEditorField(
+                    chapterId = editorState.chapterId,
+                    value = editorState.textValue,
+                    editorFontSp = editorFontSp,
+                    hintText = hintText,
+                    onValueChange = onTextChange,
+                    onSelectionChange = onSelectionChange,
                     modifier = Modifier
                         .fillMaxSize()
                         .widthIn(max = 760.dp)
-                        .padding(horizontal = 20.dp, vertical = 16.dp)
-                ) {
-                    if (chapter.textValue.text.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.hint_chapter_editor),
-                            style = TextStyle(
-                                fontFamily = PlusJakartaSansFamily,
-                                fontSize = editorFontSp.sp,
-                                lineHeight = (editorFontSp * 1.48f).roundToInt().sp,
-                                color = BookPalette.SubtleInk
-                            )
-                        )
-                    }
-                    BasicTextField(
-                        value = chapter.textValue,
-                        onValueChange = onTextChange,
-                        visualTransformation = visualTransformation,
-                        textStyle = TextStyle(
-                            fontFamily = PlusJakartaSansFamily,
-                            fontSize = editorFontSp.sp,
-                            lineHeight = (editorFontSp * 1.48f).roundToInt().sp,
-                            color = BookPalette.InkPrimary
-                        ),
-                        cursorBrush = SolidColor(BookPalette.HeaderNavy),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("fullscreen_chapter_editor")
-                    )
-                }
+                        .testTag("fullscreen_chapter_editor")
+                )
             }
         }
     }

@@ -14,6 +14,7 @@ import com.example.util.ImageUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 
 sealed interface LibraryLoadResult {
     data object NotLinked : LibraryLoadResult
@@ -52,7 +53,6 @@ class ProjectLibraryRepository(context: Context) {
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             } catch (_: SecurityException) {
-                // Keep URI saved anyway; direct query in loadLibrary will verify real access
             }
         } catch (_: Exception) {
         }
@@ -96,7 +96,6 @@ class ProjectLibraryRepository(context: Context) {
             return@withContext LibraryLoadResult.PermissionLost(folderName)
         }
 
-        // If user selected a parent folder whose books are in immediate subfolders, discover 1 level deep
         if (books.isEmpty() && subfolderIds.isNotEmpty()) {
             val dummySubs = ArrayList<String>()
             for (subId in subfolderIds.take(15)) {
@@ -211,14 +210,14 @@ class ProjectLibraryRepository(context: Context) {
         } ?: return@withContext null
 
         val initialChapters = listOf(ChapterState())
-        val initialJson = ProjectJsonSerializer.toJson(
+        val wrote = writeProjectStreamingToUri(
+            uri = createdUri,
             chapters = initialChapters,
             fontSizePt = 12,
             includeCover = false,
             coverDataUri = null,
             bookTitle = cleanTitle
         )
-        val wrote = writeTextToDocumentUri(createdUri, initialJson)
         if (!wrote) return@withContext null
 
         val actualName = ImageUtils.queryDisplayName(appContext, createdUri)
@@ -239,11 +238,9 @@ class ProjectLibraryRepository(context: Context) {
     suspend fun openProjectDocument(uri: Uri): LoadedProject? = withContext(Dispatchers.IO) {
         try {
             val fileName = ImageUtils.queryDisplayName(appContext, uri)
-            val content = appContext.contentResolver.openInputStream(uri)
-                ?.bufferedReader(Charsets.UTF_8)
-                ?.use { it.readText() }
-                ?: return@withContext null
-            ProjectJsonSerializer.fromJson(content, fileName)
+            appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                ProjectJsonSerializer.fromJsonFromStream(stream, fileName)
+            }
         } catch (_: Throwable) {
             null
         }
@@ -257,14 +254,14 @@ class ProjectLibraryRepository(context: Context) {
         includeCover: Boolean,
         coverDataUri: String?
     ): Boolean = withContext(Dispatchers.IO) {
-        val json = ProjectJsonSerializer.toJson(
+        writeProjectStreamingToUri(
+            uri = uri,
             chapters = chapters,
             fontSizePt = fontSizePt,
             includeCover = includeCover,
             coverDataUri = coverDataUri,
             bookTitle = bookTitle
         )
-        writeTextToDocumentUri(uri, json)
     }
 
     suspend fun renameBookDocument(uri: Uri, newTitle: String): Uri? = withContext(Dispatchers.IO) {
@@ -305,14 +302,15 @@ class ProjectLibraryRepository(context: Context) {
             null
         } ?: return@withContext null
 
-        val json = ProjectJsonSerializer.toJson(
+        val wrote = writeProjectStreamingToUri(
+            uri = createdUri,
             chapters = loaded.chapters,
             fontSizePt = loaded.fontSizePt,
             includeCover = loaded.includeCover,
             coverDataUri = loaded.coverDataUri,
             bookTitle = "$suggestedTitle (copia)"
         )
-        if (writeTextToDocumentUri(createdUri, json)) createdUri else null
+        if (wrote) createdUri else null
     }
 
     suspend fun deleteBookDocument(uri: Uri): Boolean = withContext(Dispatchers.IO) {
@@ -331,35 +329,56 @@ class ProjectLibraryRepository(context: Context) {
         coverDataUri: String?
     ) = withContext(Dispatchers.IO) {
         try {
-            val file = File(appContext.filesDir, DRAFT_FILE_NAME)
-            val json = ProjectJsonSerializer.toJson(
-                chapters = chapters,
-                fontSizePt = fontSizePt,
-                includeCover = includeCover,
-                coverDataUri = coverDataUri,
-                bookTitle = bookTitle
-            )
-            file.writeText(json, Charsets.UTF_8)
+            val target = File(appContext.filesDir, DRAFT_FILE_NAME)
+            val tmp = File(appContext.filesDir, "$DRAFT_FILE_NAME.tmp")
+            FileOutputStream(tmp).use { fos ->
+                ProjectJsonSerializer.writeJsonToStream(
+                    outputStream = fos,
+                    chapters = chapters,
+                    fontSizePt = fontSizePt,
+                    includeCover = includeCover,
+                    coverDataUri = coverDataUri,
+                    bookTitle = bookTitle
+                )
+                fos.flush()
+            }
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
         } catch (_: Exception) {
         }
     }
 
     private fun readSummarySafely(docUri: Uri, displayName: String) = try {
-        val text = appContext.contentResolver.openInputStream(docUri)
-            ?.bufferedReader(Charsets.UTF_8)
-            ?.use { it.readText() }
-        if (text != null) ProjectJsonSerializer.readSummaryOrNull(text, displayName) else null
+        appContext.contentResolver.openInputStream(docUri)?.use { stream ->
+            ProjectJsonSerializer.readSummaryFromStream(stream, displayName)
+        }
     } catch (_: Throwable) {
         null
     }
 
-    private fun writeTextToDocumentUri(uri: Uri, content: String): Boolean {
+    private fun writeProjectStreamingToUri(
+        uri: Uri,
+        chapters: List<ChapterState>,
+        fontSizePt: Int,
+        includeCover: Boolean,
+        coverDataUri: String?,
+        bookTitle: String?
+    ): Boolean {
         return try {
             val stream = appContext.contentResolver.openOutputStream(uri, "wt")
                 ?: appContext.contentResolver.openOutputStream(uri)
                 ?: return false
             stream.use { os ->
-                os.write(content.toByteArray(Charsets.UTF_8))
+                ProjectJsonSerializer.writeJsonToStream(
+                    outputStream = os,
+                    chapters = chapters,
+                    fontSizePt = fontSizePt,
+                    includeCover = includeCover,
+                    coverDataUri = coverDataUri,
+                    bookTitle = bookTitle
+                )
                 os.flush()
             }
             true

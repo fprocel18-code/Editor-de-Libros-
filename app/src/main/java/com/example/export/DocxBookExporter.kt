@@ -5,8 +5,13 @@ import com.example.model.BookBlock
 import com.example.model.ChapterState
 import com.example.model.TextSpan
 import com.example.util.ImageUtils
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.BufferedWriter
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.OutputStreamWriter
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.math.max
@@ -15,12 +20,10 @@ import kotlin.math.roundToInt
 
 object DocxBookExporter {
 
-    private data class MediaEntry(
+    private data class MediaMeta(
         val rId: String,
         val fileName: String,
-        val extension: String,
-        val mimeType: String,
-        val bytes: ByteArray
+        val extension: String
     )
 
     fun export(
@@ -30,177 +33,203 @@ object DocxBookExporter {
         includeCover: Boolean,
         coverDataUri: String?
     ) {
-        val nonEmptyChapters = chapters.filter { it.textValue.text.trim().isNotEmpty() }
-        val mediaEntries = ArrayList<MediaEntry>()
+        val nonEmptyChapters = chapters.filter { BookTextProcessor.trimmedLengthFast(it.textValue.text) > 0 }
+        val mediaMetas = ArrayList<MediaMeta>()
         var mediaCounter = 1
 
-        fun registerImage(dataUri: String): Pair<MediaEntry, Pair<Long, Long>>? {
-            val decoded = ImageUtils.decodeDataUri(dataUri) ?: return null
-            val ext = when {
-                decoded.mimeType.contains("png") -> "png"
-                decoded.mimeType.contains("webp") -> "png"
-                else -> "jpg"
-            }
-            val finalBytes = if (decoded.mimeType.contains("webp")) {
-                val bmp = ImageUtils.decodeDataUriToBitmap(dataUri) ?: return null
-                val baos = java.io.ByteArrayOutputStream()
-                bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, baos)
-                bmp.recycle()
-                baos.toByteArray()
-            } else {
-                decoded.bytes
-            }
-            val rId = "rIdImg${mediaCounter}"
-            val fileName = "image${mediaCounter}.$ext"
-            mediaCounter++
-            val entry = MediaEntry(
-                rId = rId,
-                fileName = fileName,
-                extension = ext,
-                mimeType = if (ext == "png") "image/png" else "image/jpeg",
-                bytes = finalBytes
-            )
-            mediaEntries.add(entry)
-            val scale = min(1.0, 450.0 / decoded.width.toDouble())
-            val emuW = (decoded.width * scale * 9525.0).roundToInt().toLong().coerceAtLeast(95250L)
-            val emuH = (decoded.height * scale * 9525.0).roundToInt().toLong().coerceAtLeast(95250L)
-            return entry to (emuW to emuH)
-        }
+        outputFile.parentFile?.mkdirs()
+        val tempDocXml = File.createTempFile("docx_doc_", ".xml", outputFile.parentFile)
 
-        val bodyXml = StringBuilder()
+        try {
+            ZipOutputStream(BufferedOutputStream(FileOutputStream(outputFile), 32 * 1024)).use { zos ->
+                fun registerAndWriteImage(dataUri: String): Triple<MediaMeta, Long, Long>? {
+                    val decoded = ImageUtils.decodeDataUri(dataUri) ?: return null
+                    val ext = when {
+                        decoded.mimeType.contains("png") -> "png"
+                        decoded.mimeType.contains("webp") -> "png"
+                        else -> "jpg"
+                    }
+                    val finalBytes = if (decoded.mimeType.contains("webp")) {
+                        val bmp = ImageUtils.decodeDataUriToBitmap(dataUri) ?: return null
+                        val baos = java.io.ByteArrayOutputStream()
+                        bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, baos)
+                        bmp.recycle()
+                        baos.toByteArray()
+                    } else {
+                        decoded.bytes
+                    }
+                    val rId = "rIdImg$mediaCounter"
+                    val fileName = "image$mediaCounter.$ext"
+                    mediaCounter++
+                    val meta = MediaMeta(rId = rId, fileName = fileName, extension = ext)
+                    mediaMetas.add(meta)
 
-        // Optional cover section matching 8.27in x 11.69in (11906 x 16838 twips)
-        if (includeCover && !coverDataUri.isNullOrBlank()) {
-            val reg = registerImage(coverDataUri)
-            if (reg != null) {
-                val (media, _) = reg
-                // Full-page A4 EMUs: 8.27in * 914400 = 7562088, 11.69in * 914400 = 10689336
-                val coverW = 7562088L
-                val coverH = 10689336L
-                bodyXml.append("<w:p><w:pPr><w:sectPr>")
-                bodyXml.append("<w:pgSz w:w=\"11906\" w:h=\"16838\"/>")
-                bodyXml.append("<w:pgMar w:top=\"0\" w:right=\"0\" w:bottom=\"0\" w:left=\"0\" w:header=\"0\" w:footer=\"0\" w:gutter=\"0\"/>")
-                bodyXml.append("</w:sectPr></w:pPr>")
-                bodyXml.append(buildImageRunXml(media.rId, mediaCounter, coverW, coverH))
-                bodyXml.append("</w:p>")
-            }
-        }
+                    // Stream media bytes straight into the ZIP immediately instead of retaining in RAM
+                    writeZipEntry(zos, "word/media/$fileName", finalBytes)
 
-        for ((chapterIdx, chapter) in nonEmptyChapters.withIndex()) {
-            val blocks = BookTextProcessor.parseChapterBlocks(chapter.textValue.text, chapter.images)
-            for (block in blocks) {
-                when (block) {
-                    is BookBlock.Heading -> {
-                        val (styleId, titleSize) = when (block.level) {
-                            1 -> "Heading1" to (fontSizePt + 12)
-                            2 -> "Heading2" to (fontSizePt + 6)
-                            else -> "Heading3" to (fontSizePt + 2)
+                    val scale = min(1.0, 450.0 / decoded.width.toDouble())
+                    val emuW = (decoded.width * scale * 9525.0).roundToInt().toLong().coerceAtLeast(95250L)
+                    val emuH = (decoded.height * scale * 9525.0).roundToInt().toLong().coerceAtLeast(95250L)
+                    return Triple(meta, emuW, emuH)
+                }
+
+                // Stream word/document.xml to a buffered temp file chapter-by-chapter
+                BufferedWriter(
+                    OutputStreamWriter(FileOutputStream(tempDocXml), Charsets.UTF_8),
+                    32 * 1024
+                ).use { docWriter ->
+                    docWriter.write("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
+                    docWriter.write("""<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" """)
+                    docWriter.write("""xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" """)
+                    docWriter.write("""xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" """)
+                    docWriter.write("""xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" """)
+                    docWriter.write("""xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">""")
+                    docWriter.write("<w:body>")
+
+                    if (includeCover && !coverDataUri.isNullOrBlank()) {
+                        val reg = registerAndWriteImage(coverDataUri)
+                        if (reg != null) {
+                            val (media, _, _) = reg
+                            val coverW = 7562088L
+                            val coverH = 10689336L
+                            docWriter.write("<w:p><w:pPr><w:sectPr>")
+                            docWriter.write("<w:pgSz w:w=\"11906\" w:h=\"16838\"/>")
+                            docWriter.write("<w:pgMar w:top=\"0\" w:right=\"0\" w:bottom=\"0\" w:left=\"0\" w:header=\"0\" w:footer=\"0\" w:gutter=\"0\"/>")
+                            docWriter.write("</w:sectPr></w:pPr>")
+                            docWriter.write(buildImageRunXml(media.rId, mediaCounter, coverW, coverH))
+                            docWriter.write("</w:p>")
                         }
-                        bodyXml.append("<w:p><w:pPr>")
-                        bodyXml.append("<w:pStyle w:val=\"$styleId\"/>")
-                        bodyXml.append("<w:keepNext/>")
-                        bodyXml.append("<w:spacing w:before=\"240\" w:after=\"120\"/>")
-                        bodyXml.append("</w:pPr>")
-                        bodyXml.append(buildRunsXml(block.spans, titleSize, forceBold = true))
-                        bodyXml.append("</w:p>")
                     }
 
-                    is BookBlock.Paragraph -> {
-                        bodyXml.append("<w:p><w:pPr><w:spacing w:after=\"200\"/></w:pPr>")
-                        bodyXml.append(buildRunsXml(block.spans, fontSizePt))
-                        bodyXml.append("</w:p>")
+                    val chunkBuf = StringBuilder(8192)
+                    for ((chapterIdx, chapter) in nonEmptyChapters.withIndex()) {
+                        val blocks = BookTextProcessor.parseChapterBlocks(chapter.textValue.text, chapter.images)
+                        chunkBuf.setLength(0)
+
+                        for (block in blocks) {
+                            when (block) {
+                                is BookBlock.Heading -> {
+                                    val (styleId, titleSize) = when (block.level) {
+                                        1 -> "Heading1" to (fontSizePt + 12)
+                                        2 -> "Heading2" to (fontSizePt + 6)
+                                        else -> "Heading3" to (fontSizePt + 2)
+                                    }
+                                    chunkBuf.append("<w:p><w:pPr>")
+                                    chunkBuf.append("<w:pStyle w:val=\"").append(styleId).append("\"/>")
+                                    chunkBuf.append("<w:keepNext/>")
+                                    chunkBuf.append("<w:spacing w:before=\"240\" w:after=\"120\"/>")
+                                    chunkBuf.append("</w:pPr>")
+                                    appendRunsXml(chunkBuf, block.spans, titleSize, forceBold = true)
+                                    chunkBuf.append("</w:p>")
+                                }
+
+                                is BookBlock.Paragraph -> {
+                                    chunkBuf.append("<w:p><w:pPr><w:spacing w:after=\"200\"/></w:pPr>")
+                                    appendRunsXml(chunkBuf, block.spans, fontSizePt)
+                                    chunkBuf.append("</w:p>")
+                                }
+
+                                is BookBlock.BulletListItem -> {
+                                    val spans = listOf(TextSpan("•  ", bold = true)) + block.spans
+                                    chunkBuf.append("<w:p><w:pPr><w:ind w:left=\"720\" w:hanging=\"360\"/><w:spacing w:after=\"100\"/></w:pPr>")
+                                    appendRunsXml(chunkBuf, spans, fontSizePt)
+                                    chunkBuf.append("</w:p>")
+                                }
+
+                                is BookBlock.OrderedListItem -> {
+                                    val spans = listOf(TextSpan("${block.number}.  ", bold = true)) + block.spans
+                                    chunkBuf.append("<w:p><w:pPr><w:ind w:left=\"720\" w:hanging=\"360\"/><w:spacing w:after=\"100\"/></w:pPr>")
+                                    appendRunsXml(chunkBuf, spans, fontSizePt)
+                                    chunkBuf.append("</w:p>")
+                                }
+
+                                is BookBlock.BlockQuote -> {
+                                    chunkBuf.append("<w:p><w:pPr><w:ind w:left=\"720\"/><w:spacing w:after=\"160\"/></w:pPr>")
+                                    appendRunsXml(chunkBuf, block.spans, fontSizePt, forceItalic = true)
+                                    chunkBuf.append("</w:p>")
+                                }
+
+                                BookBlock.HorizontalRule -> {
+                                    chunkBuf.append("<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"CBD5E1\"/></w:pBdr><w:spacing w:after=\"160\"/></w:pPr></w:p>")
+                                }
+
+                                is BookBlock.ImageBlock -> {
+                                    val reg = registerAndWriteImage(block.dataUri) ?: continue
+                                    val (media, emuW, emuH) = reg
+                                    chunkBuf.append("<w:p><w:pPr><w:jc w:val=\"center\"/><w:spacing w:before=\"200\" w:after=\"200\"/></w:pPr>")
+                                    chunkBuf.append(buildImageRunXml(media.rId, mediaCounter + 1000, emuW, emuH))
+                                    chunkBuf.append("</w:p>")
+                                }
+
+                                is BookBlock.TableBlock -> {
+                                    appendTableXml(chunkBuf, block, (fontSizePt - 1).coerceIn(8, 16))
+                                }
+                            }
+
+                            if (chunkBuf.length >= 16_384) {
+                                docWriter.write(chunkBuf.toString())
+                                chunkBuf.setLength(0)
+                            }
+                        }
+
+                        if (chapterIdx < nonEmptyChapters.lastIndex) {
+                            chunkBuf.append("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>")
+                        }
+                        if (chunkBuf.isNotEmpty()) {
+                            docWriter.write(chunkBuf.toString())
+                            chunkBuf.setLength(0)
+                        }
                     }
 
-                    is BookBlock.BulletListItem -> {
-                        val spans = listOf(TextSpan("•  ", bold = true)) + block.spans
-                        bodyXml.append("<w:p><w:pPr><w:ind w:left=\"720\" w:hanging=\"360\"/><w:spacing w:after=\"100\"/></w:pPr>")
-                        bodyXml.append(buildRunsXml(spans, fontSizePt))
-                        bodyXml.append("</w:p>")
-                    }
+                    docWriter.write("<w:sectPr>")
+                    docWriter.write("<w:pgSz w:w=\"11906\" w:h=\"16838\"/>")
+                    docWriter.write("<w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/>")
+                    docWriter.write("</w:sectPr></w:body></w:document>")
+                    docWriter.flush()
+                }
 
-                    is BookBlock.OrderedListItem -> {
-                        val spans = listOf(TextSpan("${block.number}.  ", bold = true)) + block.spans
-                        bodyXml.append("<w:p><w:pPr><w:ind w:left=\"720\" w:hanging=\"360\"/><w:spacing w:after=\"100\"/></w:pPr>")
-                        bodyXml.append(buildRunsXml(spans, fontSizePt))
-                        bodyXml.append("</w:p>")
-                    }
-
-                    is BookBlock.BlockQuote -> {
-                        bodyXml.append("<w:p><w:pPr><w:ind w:left=\"720\"/><w:spacing w:after=\"160\"/></w:pPr>")
-                        bodyXml.append(buildRunsXml(block.spans, fontSizePt, forceItalic = true))
-                        bodyXml.append("</w:p>")
-                    }
-
-                    BookBlock.HorizontalRule -> {
-                        bodyXml.append("<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"CBD5E1\"/></w:pBdr><w:spacing w:after=\"160\"/></w:pPr></w:p>")
-                    }
-
-                    is BookBlock.ImageBlock -> {
-                        val reg = registerImage(block.dataUri) ?: continue
-                        val (media, dims) = reg
-                        bodyXml.append("<w:p><w:pPr><w:jc w:val=\"center\"/><w:spacing w:before=\"200\" w:after=\"200\"/></w:pPr>")
-                        bodyXml.append(buildImageRunXml(media.rId, mediaCounter + 1000, dims.first, dims.second))
-                        bodyXml.append("</w:p>")
-                    }
-
-                    is BookBlock.TableBlock -> {
-                        bodyXml.append(buildTableXml(block, (fontSizePt - 1).coerceIn(8, 16)))
+                // Stream temp document.xml into ZIP
+                zos.putNextEntry(ZipEntry("word/document.xml"))
+                BufferedInputStream(FileInputStream(tempDocXml), 16 * 1024).use { bis ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = bis.read(buffer)
+                        if (read <= 0) break
+                        zos.write(buffer, 0, read)
                     }
                 }
-            }
-            if (chapterIdx < nonEmptyChapters.lastIndex) {
-                bodyXml.append("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>")
-            }
-        }
+                zos.closeEntry()
 
-        // Final section properties (A4, 1 inch = 1440 twips margins)
-        bodyXml.append("<w:sectPr>")
-        bodyXml.append("<w:pgSz w:w=\"11906\" w:h=\"16838\"/>")
-        bodyXml.append("<w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/>")
-        bodyXml.append("</w:sectPr>")
+                val hasPng = mediaMetas.any { it.extension == "png" }
+                val hasJpg = mediaMetas.any { it.extension == "jpg" }
+                val contentTypesXml = buildString {
+                    append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
+                    append("""<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">""")
+                    append("""<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>""")
+                    append("""<Default Extension="xml" ContentType="application/xml"/>""")
+                    if (hasPng) append("""<Default Extension="png" ContentType="image/png"/>""")
+                    if (hasJpg) append("""<Default Extension="jpg" ContentType="image/jpeg"/>""")
+                    append("""<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>""")
+                    append("""<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>""")
+                    append("</Types>")
+                }
 
-        val documentXml = buildString {
-            append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
-            append("""<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" """)
-            append("""xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" """)
-            append("""xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" """)
-            append("""xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" """)
-            append("""xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">""")
-            append("<w:body>")
-            append(bodyXml)
-            append("</w:body></w:document>")
-        }
-
-        val hasPng = mediaEntries.any { it.extension == "png" }
-        val hasJpg = mediaEntries.any { it.extension == "jpg" }
-        val contentTypesXml = buildString {
-            append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
-            append("""<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">""")
-            append("""<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>""")
-            append("""<Default Extension="xml" ContentType="application/xml"/>""")
-            if (hasPng) append("""<Default Extension="png" ContentType="image/png"/>""")
-            if (hasJpg) append("""<Default Extension="jpg" ContentType="image/jpeg"/>""")
-            append("""<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>""")
-            append("""<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>""")
-            append("</Types>")
-        }
-
-        val rootRelsXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+                val rootRelsXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
 </Relationships>"""
 
-        val docRelsXml = buildString {
-            append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
-            append("""<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">""")
-            append("""<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>""")
-            for (media in mediaEntries) {
-                append("""<Relationship Id="${media.rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${media.fileName}"/>""")
-            }
-            append("</Relationships>")
-        }
+                val docRelsXml = buildString {
+                    append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
+                    append("""<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">""")
+                    append("""<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>""")
+                    for (media in mediaMetas) {
+                        append("""<Relationship Id="${media.rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${media.fileName}"/>""")
+                    }
+                    append("</Relationships>")
+                }
 
-        val stylesXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+                val stylesXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
     <w:name w:val="Normal"/>
@@ -222,16 +251,13 @@ object DocxBookExporter {
   </w:style>
 </w:styles>"""
 
-        outputFile.parentFile?.mkdirs()
-        ZipOutputStream(FileOutputStream(outputFile)).use { zos ->
-            writeZipEntry(zos, "[Content_Types].xml", contentTypesXml.toByteArray(Charsets.UTF_8))
-            writeZipEntry(zos, "_rels/.rels", rootRelsXml.toByteArray(Charsets.UTF_8))
-            writeZipEntry(zos, "word/styles.xml", stylesXml.toByteArray(Charsets.UTF_8))
-            writeZipEntry(zos, "word/_rels/document.xml.rels", docRelsXml.toByteArray(Charsets.UTF_8))
-            writeZipEntry(zos, "word/document.xml", documentXml.toByteArray(Charsets.UTF_8))
-            for (media in mediaEntries) {
-                writeZipEntry(zos, "word/media/${media.fileName}", media.bytes)
+                writeZipEntry(zos, "[Content_Types].xml", contentTypesXml.toByteArray(Charsets.UTF_8))
+                writeZipEntry(zos, "_rels/.rels", rootRelsXml.toByteArray(Charsets.UTF_8))
+                writeZipEntry(zos, "word/styles.xml", stylesXml.toByteArray(Charsets.UTF_8))
+                writeZipEntry(zos, "word/_rels/document.xml.rels", docRelsXml.toByteArray(Charsets.UTF_8))
             }
+        } finally {
+            tempDocXml.delete()
         }
     }
 
@@ -241,25 +267,25 @@ object DocxBookExporter {
         zos.closeEntry()
     }
 
-    private fun buildRunsXml(
+    private fun appendRunsXml(
+        out: StringBuilder,
         spans: List<TextSpan>,
         sizePt: Int,
         forceBold: Boolean = false,
         forceItalic: Boolean = false
-    ): String {
+    ) {
         val halfPoints = sizePt * 2
-        return buildString {
-            for (span in spans) {
-                if (span.text.isEmpty()) continue
-                append("<w:r><w:rPr>")
-                append("<w:sz w:val=\"$halfPoints\"/><w:szCs w:val=\"$halfPoints\"/>")
-                if (forceBold || span.bold) append("<w:b/>")
-                if (forceItalic || span.italic) append("<w:i/>")
-                if (span.code) append("""<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/>""")
-                append("</w:rPr>")
-                append("""<w:t xml:space="preserve">${escapeXml(span.text)}</w:t>""")
-                append("</w:r>")
-            }
+        for (span in spans) {
+            if (span.text.isEmpty()) continue
+            out.append("<w:r><w:rPr>")
+            out.append("<w:sz w:val=\"").append(halfPoints).append("\"/><w:szCs w:val=\"").append(halfPoints).append("\"/>")
+            if (forceBold || span.bold) out.append("<w:b/>")
+            if (forceItalic || span.italic) out.append("<w:i/>")
+            if (span.code) out.append("""<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/>""")
+            out.append("</w:rPr>")
+            out.append("""<w:t xml:space="preserve">""")
+            appendEscapedXml(out, span.text)
+            out.append("</w:t></w:r>")
         }
     }
 
@@ -275,61 +301,63 @@ object DocxBookExporter {
 </pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"""
     }
 
-    private fun buildTableXml(table: BookBlock.TableBlock, fontSizePt: Int): String {
+    private fun appendTableXml(out: StringBuilder, table: BookBlock.TableBlock, fontSizePt: Int) {
         val colCount = max(table.headers.size, table.rows.maxOfOrNull { it.size } ?: 0).coerceAtLeast(1)
-        val totalWidthTwips = 9026 // ~6.27 inches printable width on A4 with 1in margins
+        val totalWidthTwips = 9026
         val colWidthTwips = totalWidthTwips / colCount
 
-        return buildString {
-            append("<w:tbl><w:tblPr>")
-            append("<w:tblW w:w=\"$totalWidthTwips\" w:type=\"dxa\"/>")
-            append("<w:tblBorders>")
-            append("<w:top w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"334155\"/>")
-            append("<w:left w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"334155\"/>")
-            append("<w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"334155\"/>")
-            append("<w:right w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"334155\"/>")
-            append("<w:insideH w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"334155\"/>")
-            append("<w:insideV w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"334155\"/>")
-            append("</w:tblBorders>")
-            append("</w:tblPr>")
-            append("<w:tblGrid>")
-            repeat(colCount) { append("<w:gridCol w:w=\"$colWidthTwips\"/>") }
-            append("</w:tblGrid>")
+        out.append("<w:tbl><w:tblPr>")
+        out.append("<w:tblW w:w=\"").append(totalWidthTwips).append("\" w:type=\"dxa\"/>")
+        out.append("<w:tblBorders>")
+        out.append("<w:top w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"334155\"/>")
+        out.append("<w:left w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"334155\"/>")
+        out.append("<w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"334155\"/>")
+        out.append("<w:right w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"334155\"/>")
+        out.append("<w:insideH w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"334155\"/>")
+        out.append("<w:insideV w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"334155\"/>")
+        out.append("</w:tblBorders>")
+        out.append("</w:tblPr>")
+        out.append("<w:tblGrid>")
+        repeat(colCount) { out.append("<w:gridCol w:w=\"").append(colWidthTwips).append("\"/>") }
+        out.append("</w:tblGrid>")
 
-            if (table.headers.isNotEmpty()) {
-                append("<w:tr>")
-                for (c in 0 until colCount) {
-                    val cellSpans = table.headers.getOrNull(c) ?: emptyList()
-                    append("<w:tc><w:tcPr><w:tcW w:w=\"$colWidthTwips\" w:type=\"dxa\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F1F5F9\"/></w:tcPr>")
-                    append("<w:p><w:pPr><w:jc w:val=\"center\"/><w:spacing w:after=\"40\"/></w:pPr>")
-                    append(buildRunsXml(cellSpans, fontSizePt, forceBold = true))
-                    append("</w:p></w:tc>")
-                }
-                append("</w:tr>")
+        if (table.headers.isNotEmpty()) {
+            out.append("<w:tr>")
+            for (c in 0 until colCount) {
+                val cellSpans = table.headers.getOrNull(c) ?: emptyList()
+                out.append("<w:tc><w:tcPr><w:tcW w:w=\"").append(colWidthTwips).append("\" w:type=\"dxa\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F1F5F9\"/></w:tcPr>")
+                out.append("<w:p><w:pPr><w:jc w:val=\"center\"/><w:spacing w:after=\"40\"/></w:pPr>")
+                appendRunsXml(out, cellSpans, fontSizePt, forceBold = true)
+                out.append("</w:p></w:tc>")
             }
-
-            for (row in table.rows) {
-                append("<w:tr>")
-                for (c in 0 until colCount) {
-                    val cellSpans = row.getOrNull(c) ?: emptyList()
-                    append("<w:tc><w:tcPr><w:tcW w:w=\"$colWidthTwips\" w:type=\"dxa\"/></w:tcPr>")
-                    append("<w:p><w:pPr><w:spacing w:after=\"40\"/></w:pPr>")
-                    append(buildRunsXml(cellSpans, fontSizePt))
-                    append("</w:p></w:tc>")
-                }
-                append("</w:tr>")
-            }
-            append("</w:tbl>")
-            append("<w:p><w:pPr><w:spacing w:after=\"120\"/></w:pPr></w:p>")
+            out.append("</w:tr>")
         }
+
+        for (row in table.rows) {
+            out.append("<w:tr>")
+            for (c in 0 until colCount) {
+                val cellSpans = row.getOrNull(c) ?: emptyList()
+                out.append("<w:tc><w:tcPr><w:tcW w:w=\"").append(colWidthTwips).append("\" w:type=\"dxa\"/></w:tcPr>")
+                out.append("<w:p><w:pPr><w:spacing w:after=\"40\"/></w:pPr>")
+                appendRunsXml(out, cellSpans, fontSizePt)
+                out.append("</w:p></w:tc>")
+            }
+            out.append("</w:tr>")
+        }
+        out.append("</w:tbl>")
+        out.append("<w:p><w:pPr><w:spacing w:after=\"120\"/></w:pPr></w:p>")
     }
 
-    private fun escapeXml(input: String): String {
-        return input
-            .replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("\"", "&quot;")
-            .replace("'", "&apos;")
+    private fun appendEscapedXml(out: StringBuilder, input: String) {
+        for (i in 0 until input.length) {
+            when (val ch = input[i]) {
+                '&' -> out.append("&amp;")
+                '<' -> out.append("&lt;")
+                '>' -> out.append("&gt;")
+                '"' -> out.append("&quot;")
+                '\'' -> out.append("&apos;")
+                else -> out.append(ch)
+            }
+        }
     }
 }

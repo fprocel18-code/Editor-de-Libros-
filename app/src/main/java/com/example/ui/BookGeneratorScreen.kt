@@ -57,6 +57,7 @@ fun BookGeneratorScreen(
     viewModel: BookGeneratorViewModel = viewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val activeEditorState by viewModel.activeEditorState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -198,49 +199,42 @@ fun BookGeneratorScreen(
         }
 
         AppWorkspace.CHAPTER_EDITOR -> {
-            val activeIdx = state.activeChapterId?.let { cid ->
-                state.chapters.indexOfFirst { it.id == cid }
-            }?.takeIf { it >= 0 }
-
-            if (activeIdx == null) {
-                viewModel.closeChapterEditor(context)
+            val editor = activeEditorState
+            if (editor == null) {
+                LaunchedEffect(Unit) {
+                    viewModel.closeChapterEditor(context)
+                }
             } else {
-                val chapter = state.chapters[activeIdx]
                 ChapterEditorScreen(
-                    chapterIndex = activeIdx,
-                    chapter = chapter,
-                    fontSizePt = state.fontSizePt,
-                    saveStatus = state.saveStatus,
-                    toolbarVisible = state.editorToolbarVisible,
-                    canUndo = state.canUndo,
-                    canRedo = state.canRedo,
+                    editorState = editor,
                     snackbarHostState = snackbarHostState,
                     onBackClick = { viewModel.closeChapterEditor(context) },
-                    onUndoClick = { viewModel.undoChapterEdit(context, chapter.id) },
-                    onRedoClick = { viewModel.redoChapterEdit(context, chapter.id) },
+                    onUndoClick = { viewModel.undoChapterEdit(context, editor.chapterId) },
+                    onRedoClick = { viewModel.redoChapterEdit(context, editor.chapterId) },
                     onToggleToolbar = viewModel::toggleEditorToolbar,
-                    onTextChange = { tv -> viewModel.updateChapterText(context, chapter.id, tv) },
+                    onTextChange = { tv -> viewModel.updateChapterText(context, editor.chapterId, tv) },
+                    onSelectionChange = { range -> viewModel.updateActiveSelectionOnly(editor.chapterId, range) },
                     onApplyTransform = { transform ->
-                        viewModel.applyChapterTransform(context, chapter.id, transform)
+                        viewModel.applyChapterTransform(context, editor.chapterId, transform)
                     },
                     onInsertCursorImage = {
-                        pendingSingleImageChapterId = chapter.id
+                        pendingSingleImageChapterId = editor.chapterId
                         singleImageLauncher.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
                     onLoadMultipleImages = {
-                        pendingMultiImageChapterId = chapter.id
+                        pendingMultiImageChapterId = editor.chapterId
                         multipleImagesLauncher.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
                     onInsertExistingImageKey = { key ->
-                        viewModel.insertImageKeyTagAtCursor(context, chapter.id, key)
+                        viewModel.insertImageKeyTagAtCursor(context, editor.chapterId, key)
                     },
-                    onMarkA = { viewModel.setMarker(chapter.id, isMarkerA = true) },
-                    onMarkB = { viewModel.setMarker(chapter.id, isMarkerA = false) },
-                    onCopyAB = { viewModel.copyBetweenMarkers(context, chapter.id) },
+                    onMarkA = { viewModel.setMarker(editor.chapterId, isMarkerA = true) },
+                    onMarkB = { viewModel.setMarker(editor.chapterId, isMarkerA = false) },
+                    onCopyAB = { viewModel.copyBetweenMarkers(context, editor.chapterId) },
                     onOpenToolsDialog = { showToolsDialog = true }
                 )
             }

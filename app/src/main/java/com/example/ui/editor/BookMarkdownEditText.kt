@@ -1,0 +1,545 @@
+package com.example.ui.editor
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
+import android.os.Build
+import android.text.Editable
+import android.text.InputType
+import android.text.Spannable
+import android.text.TextWatcher
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
+import android.text.style.TypefaceSpan
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.res.ResourcesCompat
+import com.example.R
+import com.example.domain.BookTextProcessor
+import com.example.domain.BookTextProcessor.EditorLineClassification
+import com.example.domain.BookTextProcessor.EditorLineRole
+import com.example.ui.theme.BookPalette
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.max
+import kotlin.math.min
+
+private interface EditorMarkdownSpan
+
+private class MdSizeSpan(proportion: Float) : RelativeSizeSpan(proportion), EditorMarkdownSpan
+private class MdStyleSpan(style: Int) : StyleSpan(style), EditorMarkdownSpan
+private class MdColorSpan(color: Int) : ForegroundColorSpan(color), EditorMarkdownSpan
+private class MdBgSpan(color: Int) : BackgroundColorSpan(color), EditorMarkdownSpan
+private class MdMonoSpan(private val monoTypeface: Typeface) : TypefaceSpan("monospace"), EditorMarkdownSpan {
+    override fun updateDrawState(ds: android.text.TextPaint) {
+        applyMono(ds)
+    }
+
+    override fun updateMeasureState(paint: android.text.TextPaint) {
+        applyMono(paint)
+    }
+
+    private fun applyMono(paint: android.text.TextPaint) {
+        val oldStyle = paint.typeface?.style ?: 0
+        paint.typeface = Typeface.create(monoTypeface, oldStyle)
+    }
+}
+
+internal data class PendingSpanOp(
+    val start: Int,
+    val end: Int,
+    val kind: Int,
+    val intArg: Int = 0,
+    val floatArg: Float = 1f
+) {
+    companion object {
+        const val KIND_SIZE = 1
+        const val KIND_STYLE = 2
+        const val KIND_COLOR = 3
+        const val KIND_BG = 4
+        const val KIND_MONO = 5
+    }
+}
+
+/**
+ * Hardware-accelerated native [EditText] backed by [android.text.DynamicLayout] for
+ * 60fps scrolling and zero-jank incremental typing on large (100–1000 page) books
+ * on low-end devices (e.g. MediaTek Helio P35).
+ *
+ * Markdown styling is computed off the UI thread and applied strictly within the visible
+ * viewport + buffer window so typing and flinging remain O(viewport) regardless of book size.
+ */
+class BookMarkdownEditText(context: Context) : EditText(context) {
+
+    var suppressCallbacks: Boolean = false
+    var onTextAndSelectionChanged: ((TextFieldValue) -> Unit)? = null
+    var onSelectionOnlyChanged: ((TextRange) -> Unit)? = null
+    var onViewportScrollMoved: (() -> Unit)? = null
+
+    private var lastSyncedText: String = ""
+    private var inTextChange = false
+
+    private val watcher = object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+
+        override fun afterTextChanged(s: Editable?) {
+            if (suppressCallbacks || s == null) return
+            inTextChange = true
+            try {
+                val newText = s.toString()
+                lastSyncedText = newText
+                val selStart = selectionStart.coerceIn(0, newText.length)
+                val selEnd = selectionEnd.coerceIn(0, newText.length)
+                onTextAndSelectionChanged?.invoke(
+                    TextFieldValue(
+                        text = newText,
+                        selection = TextRange(selStart, selEnd)
+                    )
+                )
+            } finally {
+                inTextChange = false
+            }
+        }
+    }
+
+    init {
+        background = null
+        gravity = Gravity.TOP or Gravity.START
+        inputType = InputType.TYPE_CLASS_TEXT or
+            InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+            InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        setHorizontallyScrolling(false)
+        maxLines = Int.MAX_VALUE
+        isVerticalScrollBarEnabled = true
+        scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
+        overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        setLineSpacing(0f, 1.48f)
+        includeFontPadding = false
+        setTextColor(BookPalette.InkPrimary.toArgb())
+        setHintTextColor(BookPalette.SubtleInk.toArgb())
+        setHighlightColor(Color.argb(60, 30, 58, 138))
+
+        val bodyTypeface = ResourcesCompat.getFont(context, R.font.plus_jakarta_sans) ?: Typeface.SANS_SERIF
+        typeface = bodyTypeface
+
+        val density = resources.displayMetrics.density
+        val padH = (20f * density).toInt()
+        val padV = (16f * density).toInt()
+        setPadding(padH, padV, padH, padV)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            setSelectAllOnFocus(false)
+        }
+
+        addTextChangedListener(watcher)
+    }
+
+    fun applyIncomingState(value: TextFieldValue, hintText: String) {
+        if (hint?.toString() != hintText) {
+            hint = hintText
+        }
+        val editable = text
+        val currentText = editable?.toString() ?: ""
+        val incomingText = value.text
+
+        if (currentText != incomingText) {
+            suppressCallbacks = true
+            try {
+                lastSyncedText = incomingText
+                if (editable != null) {
+                    editable.replace(0, editable.length, incomingText)
+                } else {
+                    setText(incomingText)
+                }
+                val start = value.selection.start.coerceIn(0, incomingText.length)
+                val end = value.selection.end.coerceIn(0, incomingText.length)
+                setSelection(start, end)
+            } finally {
+                suppressCallbacks = false
+            }
+        } else {
+            val targetStart = value.selection.start.coerceIn(0, currentText.length)
+            val targetEnd = value.selection.end.coerceIn(0, currentText.length)
+            if (selectionStart != targetStart || selectionEnd != targetEnd) {
+                suppressCallbacks = true
+                try {
+                    setSelection(targetStart, targetEnd)
+                } finally {
+                    suppressCallbacks = false
+                }
+            }
+        }
+    }
+
+    override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+        super.onSelectionChanged(selStart, selEnd)
+        if (suppressCallbacks || inTextChange) return
+        val len = text?.length ?: 0
+        val safeStart = selStart.coerceIn(0, len)
+        val safeEnd = selEnd.coerceIn(0, len)
+        onSelectionOnlyChanged?.invoke(TextRange(safeStart, safeEnd))
+    }
+
+    override fun onScrollChanged(horiz: Int, vert: Int, oldHoriz: Int, oldVert: Int) {
+        super.onScrollChanged(horiz, vert, oldHoriz, oldVert)
+        if (vert != oldVert) {
+            onViewportScrollMoved?.invoke()
+        }
+    }
+
+    fun getVisibleCharWindow(bufferChars: Int = 5000): Pair<Int, Int> {
+        val len = text?.length ?: 0
+        if (len == 0) return 0 to 0
+        if (len <= 14000) return 0 to len
+
+        val currentLayout = layout ?: return 0 to min(len, 10000)
+        val topLine = currentLayout.getLineForVertical((scrollY - paddingTop).coerceAtLeast(0))
+        val bottomY = (scrollY + height - paddingTop).coerceAtLeast(0)
+        val bottomLine = currentLayout.getLineForVertical(bottomY)
+
+        val visStart = currentLayout.getLineStart(topLine).coerceIn(0, len)
+        val visEnd = currentLayout.getLineEnd(bottomLine).coerceIn(visStart, len)
+        return (visStart - bufferChars).coerceAtLeast(0) to (visEnd + bufferChars).coerceAtMost(len)
+    }
+
+    internal fun applyComputedMarkdownSpans(
+        expectedSnapshot: String,
+        windowStart: Int,
+        windowEnd: Int,
+        ops: List<PendingSpanOp>,
+        monoTypeface: Typeface
+    ) {
+        val editable = text ?: return
+        if (editable.toString() != expectedSnapshot) return
+
+        val wasSuppressed = suppressCallbacks
+        suppressCallbacks = true
+        try {
+            val existing = editable.getSpans(0, editable.length, EditorMarkdownSpan::class.java)
+            for (span in existing) {
+                editable.removeSpan(span)
+            }
+            val len = editable.length
+            for (op in ops) {
+                val s = op.start.coerceIn(0, len)
+                val e = op.end.coerceIn(s, len)
+                if (s >= e || s < windowStart || s > windowEnd) continue
+                val spanObj: Any = when (op.kind) {
+                    PendingSpanOp.KIND_SIZE -> MdSizeSpan(op.floatArg)
+                    PendingSpanOp.KIND_STYLE -> MdStyleSpan(op.intArg)
+                    PendingSpanOp.KIND_COLOR -> MdColorSpan(op.intArg)
+                    PendingSpanOp.KIND_BG -> MdBgSpan(op.intArg)
+                    PendingSpanOp.KIND_MONO -> MdMonoSpan(monoTypeface)
+                    else -> continue
+                }
+                editable.setSpan(spanObj, s, e, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        } finally {
+            suppressCallbacks = wasSuppressed
+        }
+    }
+}
+
+@Composable
+fun BookMarkdownEditorField(
+    chapterId: String,
+    value: TextFieldValue,
+    editorFontSp: Int,
+    hintText: String,
+    onValueChange: (TextFieldValue) -> Unit,
+    onSelectionChange: (TextRange) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val monoTypeface = remember(context) {
+        ResourcesCompat.getFont(context, R.font.jetbrains_mono) ?: Typeface.MONOSPACE
+    }
+
+    val latestOnValueChange = rememberUpdatedState(onValueChange)
+    val latestOnSelectionChange = rememberUpdatedState(onSelectionChange)
+    val highlightState = remember { EditorHighlightCoordinator(scope, monoTypeface) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            highlightState.cancel()
+        }
+    }
+
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            BookMarkdownEditText(ctx).apply {
+                contentDescription = hintText
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, editorFontSp.toFloat())
+                onTextAndSelectionChanged = { tv ->
+                    latestOnValueChange.value(tv)
+                    highlightState.schedule(this, immediate = tv.text.length < 4000)
+                }
+                onSelectionOnlyChanged = { range ->
+                    latestOnSelectionChange.value(range)
+                }
+                onViewportScrollMoved = {
+                    highlightState.onScroll(this)
+                }
+                applyIncomingState(value, hintText)
+                highlightState.schedule(this, immediate = true)
+            }
+        },
+        update = { view ->
+            view.setTextSize(TypedValue.COMPLEX_UNIT_SP, editorFontSp.toFloat())
+            val chapterChanged = highlightState.lastChapterId != chapterId
+            val textChangedExternally = view.text?.toString() != value.text
+            view.applyIncomingState(value, hintText)
+            if (chapterChanged) {
+                highlightState.lastChapterId = chapterId
+                view.scrollTo(0, 0)
+                highlightState.schedule(view, immediate = true)
+            } else if (textChangedExternally) {
+                highlightState.schedule(view, immediate = true)
+            }
+        }
+    )
+}
+
+private class EditorHighlightCoordinator(
+    private val scope: CoroutineScope,
+    private val monoTypeface: Typeface
+) {
+    var lastChapterId: String? = null
+    private var job: Job? = null
+    private var styledWindowStart: Int = -1
+    private var styledWindowEnd: Int = -1
+    private var styledSnapshotHash: Int = 0
+    private var styledLength: Int = -1
+
+    fun onScroll(view: BookMarkdownEditText) {
+        val len = view.text?.length ?: 0
+        if (len <= 14000) return
+        val (visStart, visEnd) = view.getVisibleCharWindow(bufferChars = 1500)
+        // Re-highlight only when viewport approaches edge of already-styled buffer
+        if (visStart < styledWindowStart || visEnd > styledWindowEnd) {
+            schedule(view, immediate = false)
+        }
+    }
+
+    fun schedule(view: BookMarkdownEditText, immediate: Boolean) {
+        job?.cancel()
+        val snapshot = view.text?.toString() ?: ""
+        if (snapshot.isEmpty()) {
+            styledWindowStart = 0
+            styledWindowEnd = 0
+            styledLength = 0
+            styledSnapshotHash = 0
+            return
+        }
+
+        job = scope.launch {
+            if (!immediate) {
+                delay(if (snapshot.length > 40_000) 110L else 45L)
+            }
+            val (winStart, winEnd) = view.getVisibleCharWindow(bufferChars = 5000)
+            val snapLen = snapshot.length
+            val fastSig = snapshot.length * 31 +
+                snapshot[0].code +
+                snapshot[snapLen / 2].code +
+                snapshot[snapLen - 1].code
+
+            if (winStart == styledWindowStart &&
+                winEnd == styledWindowEnd &&
+                snapLen == styledLength &&
+                fastSig == styledSnapshotHash
+            ) {
+                return@launch
+            }
+
+            val ops = withContext(Dispatchers.Default) {
+                computeSpanOpsForWindow(snapshot, winStart, winEnd)
+            }
+            view.applyComputedMarkdownSpans(
+                expectedSnapshot = snapshot,
+                windowStart = winStart,
+                windowEnd = winEnd,
+                ops = ops,
+                monoTypeface = monoTypeface
+            )
+            styledWindowStart = winStart
+            styledWindowEnd = winEnd
+            styledLength = snapLen
+            styledSnapshotHash = fastSig
+        }
+    }
+
+    fun cancel() {
+        job?.cancel()
+        job = null
+    }
+
+    companion object {
+        private val INLINE_TOKEN_REGEX =
+            Regex("""(\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|__[^_]+__|(?<!\*)\*[^*]+\*(?!\*)|(?<!_)_[^_]+_(?!_)|`[^`]+`)""")
+        private val INLINE_IMAGE_REGEX =
+            Regex("""\[(?:Insertar imagen|IMAGEN):\s*[^\]]+\]""", RegexOption.IGNORE_CASE)
+
+        private val COLOR_INK_PRIMARY = BookPalette.InkPrimary.toArgb()
+        private val COLOR_HEADER_NAVY = BookPalette.HeaderNavy.toArgb()
+        private val COLOR_SLATE = BookPalette.SlateText.toArgb()
+        private val COLOR_MUTED = BookPalette.MutedText.toArgb()
+        private val COLOR_SUBTLE_INK = BookPalette.SubtleInk.toArgb()
+        private val COLOR_EMERALD_TEXT = BookPalette.AccentEmeraldText.toArgb()
+        private val COLOR_EMERALD_BG = BookPalette.AccentEmeraldSoft.toArgb()
+        private val COLOR_CODE_BG = Color.rgb(0xF1, 0xF5, 0xF9)
+
+        private fun computeSpanOpsForWindow(
+            raw: String,
+            windowStart: Int,
+            windowEnd: Int
+        ): List<PendingSpanOp> {
+            val lines: List<EditorLineClassification> =
+                BookTextProcessor.classifyLinesInWindow(raw, windowStart, windowEnd)
+            val ops = ArrayList<PendingSpanOp>(lines.size * 2)
+
+            for (line in lines) {
+                val start = max(line.startIndex, windowStart)
+                val end = min(line.endIndex, windowEnd)
+                if (start >= end) continue
+
+                when (line.role) {
+                    EditorLineRole.HEADING_1 -> {
+                        ops.add(PendingSpanOp(start, end, PendingSpanOp.KIND_SIZE, floatArg = 1.38f))
+                        ops.add(PendingSpanOp(start, end, PendingSpanOp.KIND_STYLE, intArg = Typeface.BOLD))
+                        ops.add(PendingSpanOp(start, end, PendingSpanOp.KIND_COLOR, intArg = COLOR_INK_PRIMARY))
+                    }
+                    EditorLineRole.HEADING_2 -> {
+                        ops.add(PendingSpanOp(start, end, PendingSpanOp.KIND_SIZE, floatArg = 1.18f))
+                        ops.add(PendingSpanOp(start, end, PendingSpanOp.KIND_STYLE, intArg = Typeface.BOLD))
+                        ops.add(PendingSpanOp(start, end, PendingSpanOp.KIND_COLOR, intArg = COLOR_HEADER_NAVY))
+                    }
+                    EditorLineRole.HEADING_3 -> {
+                        ops.add(PendingSpanOp(start, end, PendingSpanOp.KIND_SIZE, floatArg = 1.08f))
+                        ops.add(PendingSpanOp(start, end, PendingSpanOp.KIND_STYLE, intArg = Typeface.BOLD))
+                        ops.add(PendingSpanOp(start, end, PendingSpanOp.KIND_COLOR, intArg = COLOR_SLATE))
+                    }
+                    EditorLineRole.BLOCKQUOTE -> {
+                        ops.add(PendingSpanOp(start, end, PendingSpanOp.KIND_STYLE, intArg = Typeface.ITALIC))
+                        ops.add(PendingSpanOp(start, end, PendingSpanOp.KIND_COLOR, intArg = COLOR_MUTED))
+                    }
+                    EditorLineRole.HORIZONTAL_RULE -> {
+                        ops.add(PendingSpanOp(start, end, PendingSpanOp.KIND_MONO))
+                        ops.add(PendingSpanOp(start, end, PendingSpanOp.KIND_STYLE, intArg = Typeface.BOLD))
+                        ops.add(PendingSpanOp(start, end, PendingSpanOp.KIND_COLOR, intArg = COLOR_SUBTLE_INK))
+                    }
+                    EditorLineRole.IMAGE_TAG -> {
+                        ops.add(PendingSpanOp(start, end, PendingSpanOp.KIND_MONO))
+                        ops.add(PendingSpanOp(start, end, PendingSpanOp.KIND_SIZE, floatArg = 0.88f))
+                        ops.add(PendingSpanOp(start, end, PendingSpanOp.KIND_COLOR, intArg = COLOR_EMERALD_TEXT))
+                        ops.add(PendingSpanOp(start, end, PendingSpanOp.KIND_BG, intArg = COLOR_EMERALD_BG))
+                    }
+                    EditorLineRole.TABLE_LINE -> {
+                        ops.add(PendingSpanOp(start, end, PendingSpanOp.KIND_MONO))
+                        ops.add(PendingSpanOp(start, end, PendingSpanOp.KIND_SIZE, floatArg = 0.85f))
+                        ops.add(PendingSpanOp(start, end, PendingSpanOp.KIND_COLOR, intArg = COLOR_HEADER_NAVY))
+                        ops.add(PendingSpanOp(start, end, PendingSpanOp.KIND_BG, intArg = COLOR_CODE_BG))
+                    }
+                    EditorLineRole.LIST_ITEM -> {
+                        ops.add(PendingSpanOp(start, end, PendingSpanOp.KIND_COLOR, intArg = COLOR_SLATE))
+                    }
+                    EditorLineRole.NORMAL -> Unit
+                }
+
+                if (line.markerPrefixLength > 0 && line.startIndex + line.markerPrefixLength <= line.endIndex) {
+                    val pStart = line.startIndex
+                    val pEnd = line.startIndex + line.markerPrefixLength
+                    if (pStart >= windowStart && pEnd <= windowEnd) {
+                        ops.add(PendingSpanOp(pStart, pEnd, PendingSpanOp.KIND_COLOR, intArg = COLOR_SUBTLE_INK))
+                        ops.add(PendingSpanOp(pStart, pEnd, PendingSpanOp.KIND_STYLE, intArg = Typeface.NORMAL))
+                        ops.add(PendingSpanOp(pStart, pEnd, PendingSpanOp.KIND_MONO))
+                    }
+                }
+
+                if (line.role != EditorLineRole.IMAGE_TAG && line.role != EditorLineRole.TABLE_LINE) {
+                    collectInlineOps(raw, start, end, ops)
+                }
+            }
+            return ops
+        }
+
+        private fun collectInlineOps(
+            raw: String,
+            lineStart: Int,
+            lineEnd: Int,
+            ops: MutableList<PendingSpanOp>
+        ) {
+            var hasDelim = false
+            var hasBracket = false
+            for (idx in lineStart until lineEnd) {
+                when (raw[idx]) {
+                    '*', '_', '`' -> hasDelim = true
+                    '[' -> hasBracket = true
+                }
+                if (hasDelim && hasBracket) break
+            }
+            if (!hasDelim && !hasBracket) return
+
+            val slice = raw.subSequence(lineStart, lineEnd)
+            if (hasDelim) {
+                for (match in INLINE_TOKEN_REGEX.findAll(slice)) {
+                    val absStart = lineStart + match.range.first
+                    val absEnd = lineStart + match.range.last + 1
+                    val len = absEnd - absStart
+                    val c0 = raw[absStart]
+                    val c1 = if (len > 1) raw[absStart + 1] else '\u0000'
+                    val c2 = if (len > 2) raw[absStart + 2] else '\u0000'
+                    when {
+                        c0 == '*' && c1 == '*' && c2 == '*' && len > 6 -> {
+                            ops.add(PendingSpanOp(absStart, absEnd, PendingSpanOp.KIND_STYLE, intArg = Typeface.BOLD_ITALIC))
+                        }
+                        ((c0 == '*' && c1 == '*') || (c0 == '_' && c1 == '_')) && len > 4 -> {
+                            ops.add(PendingSpanOp(absStart, absEnd, PendingSpanOp.KIND_STYLE, intArg = Typeface.BOLD))
+                        }
+                        (c0 == '*' || c0 == '_') && len > 2 -> {
+                            ops.add(PendingSpanOp(absStart, absEnd, PendingSpanOp.KIND_STYLE, intArg = Typeface.ITALIC))
+                        }
+                        c0 == '`' && len > 2 -> {
+                            ops.add(PendingSpanOp(absStart, absEnd, PendingSpanOp.KIND_MONO))
+                            ops.add(PendingSpanOp(absStart, absEnd, PendingSpanOp.KIND_BG, intArg = COLOR_CODE_BG))
+                            ops.add(PendingSpanOp(absStart, absEnd, PendingSpanOp.KIND_COLOR, intArg = COLOR_HEADER_NAVY))
+                        }
+                    }
+                }
+            }
+            if (hasBracket) {
+                for (imgMatch in INLINE_IMAGE_REGEX.findAll(slice)) {
+                    val absStart = lineStart + imgMatch.range.first
+                    val absEnd = lineStart + imgMatch.range.last + 1
+                    ops.add(PendingSpanOp(absStart, absEnd, PendingSpanOp.KIND_MONO))
+                    ops.add(PendingSpanOp(absStart, absEnd, PendingSpanOp.KIND_COLOR, intArg = COLOR_EMERALD_TEXT))
+                    ops.add(PendingSpanOp(absStart, absEnd, PendingSpanOp.KIND_BG, intArg = COLOR_EMERALD_BG))
+                }
+            }
+        }
+    }
+}

@@ -18,6 +18,7 @@ import com.example.model.BookBlock
 import com.example.model.ChapterState
 import com.example.model.TextSpan
 import com.example.util.ImageUtils
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.max
@@ -41,18 +42,63 @@ object PdfBookExporter {
         includeCover: Boolean,
         coverDataUri: String?
     ) {
-        val nonEmptyChapters = chapters.filter { it.textValue.text.trim().isNotEmpty() }
+        val nonEmptyChapters = chapters.filter { BookTextProcessor.trimmedLengthFast(it.textValue.text) > 0 }
         val document = PdfDocument()
         var pageNumber = 1
 
+        val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+        val basePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#1E293B")
+            textSize = fontSizePt.toFloat()
+            typeface = Typeface.SERIF
+        }
+        val headingPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val quotePaint = TextPaint(basePaint).apply {
+            color = Color.parseColor("#475569")
+        }
+        val quoteBarPaint = Paint().apply {
+            color = Color.parseColor("#94A3B8")
+            strokeWidth = 2.5f
+        }
+        val hrPaint = Paint().apply {
+            color = Color.parseColor("#CBD5E1")
+            strokeWidth = 1f
+        }
+
+        val tableFontSize = (fontSizePt - 1f).coerceIn(8f, 14f)
+        val tableHeaderPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0F172A")
+            textSize = tableFontSize
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val tableBodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#1E293B")
+            textSize = tableFontSize
+            typeface = Typeface.SANS_SERIF
+        }
+        val tableBorderPaint = Paint().apply {
+            color = Color.parseColor("#334155")
+            style = Paint.Style.STROKE
+            strokeWidth = 0.8f
+        }
+        val tableHeaderBgPaint = Paint().apply {
+            color = Color.parseColor("#F1F5F9")
+            style = Paint.Style.FILL
+        }
+
+        val h1Color = Color.parseColor("#1A365D")
+        val h2Color = Color.parseColor("#2D3748")
+
         try {
             if (includeCover && !coverDataUri.isNullOrBlank()) {
-                val coverBitmap = ImageUtils.decodeDataUriToBitmap(coverDataUri)
+                val coverBitmap = ImageUtils.decodeDataUriToBoundedBitmap(coverDataUri, maxDimension = 1800)
                 if (coverBitmap != null) {
                     val coverPageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber++).create()
                     val coverPage = document.startPage(coverPageInfo)
                     val dest = RectF(0f, 0f, PAGE_WIDTH.toFloat(), PAGE_HEIGHT.toFloat())
-                    coverPage.canvas.drawBitmap(coverBitmap, null, dest, Paint(Paint.FILTER_BITMAP_FLAG))
+                    coverPage.canvas.drawBitmap(coverBitmap, null, dest, bitmapPaint)
                     document.finishPage(coverPage)
                     coverBitmap.recycle()
                 }
@@ -79,12 +125,6 @@ object PdfBookExporter {
                 }
             }
 
-            val basePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#1E293B")
-                textSize = fontSizePt.toFloat()
-                typeface = Typeface.SERIF
-            }
-
             for ((chapterIndex, chapter) in nonEmptyChapters.withIndex()) {
                 startNewPage()
                 val blocks = BookTextProcessor.parseChapterBlocks(chapter.textValue.text, chapter.images)
@@ -92,16 +132,14 @@ object PdfBookExporter {
                 for (block in blocks) {
                     when (block) {
                         is BookBlock.Heading -> {
-                            val (sizeDelta, colorHex, spaceBefore, spaceAfter) = when (block.level) {
-                                1 -> HeadingStyle(12f, "#1A365D", 15f, 10f)
-                                2 -> HeadingStyle(6f, "#2D3748", 12f, 6f)
-                                else -> HeadingStyle(2f, "#2D3748", 10f, 4f)
+                            val (sizeDelta, colorInt, spaceBefore, spaceAfter) = when (block.level) {
+                                1 -> HeadingStyle(12f, h1Color, 15f, 10f)
+                                2 -> HeadingStyle(6f, h2Color, 12f, 6f)
+                                else -> HeadingStyle(2f, h2Color, 10f, 4f)
                             }
-                            val headingPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                                color = Color.parseColor(colorHex)
-                                textSize = fontSizePt + sizeDelta
-                                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-                            }
+                            headingPaint.color = colorInt
+                            headingPaint.textSize = fontSizePt + sizeDelta
+
                             val layout = buildStaticLayout(
                                 spansToSpannable(block.spans, forceBold = true),
                                 headingPaint,
@@ -180,9 +218,6 @@ object PdfBookExporter {
                         }
 
                         is BookBlock.BlockQuote -> {
-                            val quotePaint = TextPaint(basePaint).apply {
-                                color = Color.parseColor("#475569")
-                            }
                             val indent = 18f
                             val layout = buildStaticLayout(
                                 spansToSpannable(block.spans, forceItalic = true),
@@ -192,16 +227,12 @@ object PdfBookExporter {
                             )
                             ensureSpace(layout.height + 10f)
                             canvas?.let { c ->
-                                val barPaint = Paint().apply {
-                                    color = Color.parseColor("#94A3B8")
-                                    strokeWidth = 2.5f
-                                }
                                 c.drawLine(
                                     MARGIN_LEFT + 6f,
                                     cursorY,
                                     MARGIN_LEFT + 6f,
                                     cursorY + layout.height,
-                                    barPaint
+                                    quoteBarPaint
                                 )
                                 c.save()
                                 c.translate(MARGIN_LEFT + indent, cursorY)
@@ -215,17 +246,13 @@ object PdfBookExporter {
                             ensureSpace(16f)
                             cursorY += 6f
                             canvas?.let { c ->
-                                val linePaint = Paint().apply {
-                                    color = Color.parseColor("#CBD5E1")
-                                    strokeWidth = 1f
-                                }
-                                c.drawLine(MARGIN_LEFT, cursorY, PAGE_WIDTH - MARGIN_RIGHT, cursorY, linePaint)
+                                c.drawLine(MARGIN_LEFT, cursorY, PAGE_WIDTH - MARGIN_RIGHT, cursorY, hrPaint)
                             }
                             cursorY += 10f
                         }
 
                         is BookBlock.ImageBlock -> {
-                            val bitmap = ImageUtils.decodeDataUriToBitmap(block.dataUri) ?: continue
+                            val bitmap = ImageUtils.decodeDataUriToBoundedBitmap(block.dataUri, maxDimension = 1600) ?: continue
                             val maxAvailHeight = MAX_Y - MARGIN_TOP - 20f
                             val scale = min(
                                 CONTENT_WIDTH / bitmap.width.toFloat(),
@@ -240,7 +267,7 @@ object PdfBookExporter {
                                 bitmap,
                                 null,
                                 RectF(left, cursorY, left + drawW, cursorY + drawH),
-                                Paint(Paint.FILTER_BITMAP_FLAG)
+                                bitmapPaint
                             )
                             bitmap.recycle()
                             cursorY += drawH + 12f
@@ -249,7 +276,10 @@ object PdfBookExporter {
                         is BookBlock.TableBlock -> {
                             drawTable(
                                 table = block,
-                                fontSizePt = fontSizePt,
+                                headerTextPaint = tableHeaderPaint,
+                                bodyTextPaint = tableBodyPaint,
+                                borderPaint = tableBorderPaint,
+                                headerBgPaint = tableHeaderBgPaint,
                                 getCursorY = { cursorY },
                                 setCursorY = { cursorY = it },
                                 getCanvas = { canvas },
@@ -269,8 +299,9 @@ object PdfBookExporter {
             currentPage?.let { document.finishPage(it) }
 
             outputFile.parentFile?.mkdirs()
-            FileOutputStream(outputFile).use { fos ->
-                document.writeTo(fos)
+            BufferedOutputStream(FileOutputStream(outputFile), 32 * 1024).use { bos ->
+                document.writeTo(bos)
+                bos.flush()
             }
         } finally {
             document.close()
@@ -295,7 +326,6 @@ object PdfBookExporter {
                 startNewPage()
             }
 
-            val startLine = lineIndex
             var endLine = lineIndex
             while (endLine + 1 < layout.lineCount) {
                 val nextBottom = layout.getLineBottom(endLine + 1) - lineTop
@@ -321,7 +351,10 @@ object PdfBookExporter {
 
     private fun drawTable(
         table: BookBlock.TableBlock,
-        fontSizePt: Int,
+        headerTextPaint: TextPaint,
+        bodyTextPaint: TextPaint,
+        borderPaint: Paint,
+        headerBgPaint: Paint,
         getCursorY: () -> Float,
         setCursorY: (Float) -> Unit,
         getCanvas: () -> Canvas?,
@@ -334,27 +367,6 @@ object PdfBookExporter {
         val colWidth = CONTENT_WIDTH / colCount
         val cellPad = 6f
         val innerWidth = (colWidth - cellPad * 2).toInt().coerceAtLeast(24)
-        val tableFontSize = (fontSizePt - 1f).coerceIn(8f, 14f)
-
-        val headerTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0F172A")
-            textSize = tableFontSize
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        }
-        val bodyTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#1E293B")
-            textSize = tableFontSize
-            typeface = Typeface.SANS_SERIF
-        }
-        val borderPaint = Paint().apply {
-            color = Color.parseColor("#334155")
-            style = Paint.Style.STROKE
-            strokeWidth = 0.8f
-        }
-        val headerBgPaint = Paint().apply {
-            color = Color.parseColor("#F1F5F9")
-            style = Paint.Style.FILL
-        }
 
         fun drawRow(cells: List<List<TextSpan>>, isHeader: Boolean) {
             val layouts = (0 until colCount).map { colIdx ->
@@ -439,7 +451,7 @@ object PdfBookExporter {
 
     private data class HeadingStyle(
         val sizeDelta: Float,
-        val colorHex: String,
+        val colorInt: Int,
         val spaceBefore: Float,
         val spaceAfter: Float
     )

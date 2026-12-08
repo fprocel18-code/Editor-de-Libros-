@@ -26,7 +26,7 @@ data class DecodedImage(
 
 object ImageUtils {
 
-    // Bounded 12 MB thumbnail cache for 32-bit armeabi-v7a devices
+    // Bounded 12 MB thumbnail cache safe for 4 GB low-end devices
     private val previewCache = object : LruCache<String, ImageBitmap>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ImageBitmap): Int {
             return (value.width * value.height * 4).coerceAtLeast(1024)
@@ -71,10 +71,24 @@ object ImageUtils {
         return imageBitmap
     }
 
+    /**
+     * O(1) cache key avoiding full-string `hashCode()` scans over multi-hundred-KB Base64 URIs.
+     */
     private fun cacheKey(dataUri: String, maxSizePx: Int): String {
         val len = dataUri.length
-        val sample = if (len > 48) dataUri.substring(len - 32) else dataUri
-        return "${maxSizePx}_${len}_${dataUri.hashCode()}_$sample"
+        if (len <= 96) return "${maxSizePx}_${len}_$dataUri"
+        val mid = len / 2
+        return buildString(72) {
+            append(maxSizePx)
+            append('_')
+            append(len)
+            append('_')
+            append(dataUri, 0, 20)
+            append('_')
+            append(dataUri, mid, (mid + 16).coerceAtMost(len))
+            append('_')
+            append(dataUri, len - 24, len)
+        }
     }
 
     fun uriToDataUri(context: Context, uri: Uri, maxDimension: Int = 1280): Pair<String, String>? {
@@ -138,6 +152,23 @@ object ImageUtils {
     fun decodeDataUriToBitmap(dataUri: String): Bitmap? {
         val decoded = decodeDataUri(dataUri) ?: return null
         return BitmapFactory.decodeByteArray(decoded.bytes, 0, decoded.bytes.size)
+    }
+
+    /**
+     * Bounded decode for print/PDF export to prevent OOM on 4K images in low-RAM devices.
+     */
+    fun decodeDataUriToBoundedBitmap(dataUri: String, maxDimension: Int = 1600): Bitmap? {
+        val decoded = decodeDataUri(dataUri) ?: return null
+        val sample = calculateSampleSize(decoded.width, decoded.height, maxDimension)
+        val useRgb565 = !decoded.mimeType.contains("png")
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = if (useRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+        }
+        val bmp = BitmapFactory.decodeByteArray(decoded.bytes, 0, decoded.bytes.size, opts) ?: return null
+        val scaled = scaleBitmapIfNeeded(bmp, maxDimension)
+        if (scaled !== bmp) bmp.recycle()
+        return scaled
     }
 
     fun queryDisplayName(context: Context, uri: Uri): String? {

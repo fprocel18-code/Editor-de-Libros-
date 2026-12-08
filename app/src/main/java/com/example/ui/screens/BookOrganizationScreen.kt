@@ -559,12 +559,11 @@ private fun CompactChapterRow(
         }
     }
     val metaLine = remember(rawText, chapter.images.size) {
-        val trimmed = rawText.trim()
-        if (trimmed.isEmpty()) {
+        if (BookTextProcessor.trimmedLengthFast(rawText) == 0) {
             ""
         } else {
-            val words = trimmed.split(Regex("\\s+")).size
-            val imgCount = chapter.uniqueImageThumbnails.size
+            val words = BookTextProcessor.countWordsFast(rawText)
+            val imgCount = chapter.uniqueImageCount
             val wordsPart = if (words == 1) "1 palabra" else "$words palabras"
             if (imgCount > 0) "$wordsPart · $imgCount img" else wordsPart
         }

@@ -63,7 +63,7 @@ dependencies {
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons.extended)
-    implementation(libs.coil.compose)
+    // implementation(libs.coil.compose) // Unused: ImageUtils handles downsampled preview decoding
 
     testImplementation(libs.junit)
     debugImplementation(libs.androidx.ui.tooling)

@@ -65,17 +65,50 @@ data class ChapterState(
     val markerA: Int? = null,
     val markerB: Int? = null
 ) {
+    /**
+     * Counts unique images using an O(1) structural signature instead of hashing full
+     * multi-hundred-KB Base64 strings repeatedly on the UI thread.
+     */
+    val uniqueImageCount: Int
+        get() {
+            if (images.isEmpty()) return 0
+            if (images.size == 1) return 1
+            val seen = HashSet<String>(images.size)
+            for (dataUri in images.values) {
+                seen.add(fastDataUriSignature(dataUri))
+            }
+            return seen.size
+        }
+
     val uniqueImageThumbnails: List<Pair<String, String>>
         get() {
-            val seenData = HashSet<String>()
-            val result = ArrayList<Pair<String, String>>()
+            if (images.isEmpty()) return emptyList()
+            val seenSig = HashSet<String>(images.size)
+            val result = ArrayList<Pair<String, String>>(images.size)
             for ((key, dataUri) in images) {
-                if (seenData.add(dataUri)) {
+                if (seenSig.add(fastDataUriSignature(dataUri))) {
                     result.add(key to dataUri)
                 }
             }
             return result
         }
+
+    companion object {
+        private fun fastDataUriSignature(dataUri: String): String {
+            val len = dataUri.length
+            if (len <= 64) return dataUri
+            val mid = len / 2
+            return buildString(48) {
+                append(len)
+                append(':')
+                append(dataUri, 0, 16)
+                append(':')
+                append(dataUri, mid, (mid + 12).coerceAtMost(len))
+                append(':')
+                append(dataUri, len - 16, len)
+            }
+        }
+    }
 }
 
 @Immutable
