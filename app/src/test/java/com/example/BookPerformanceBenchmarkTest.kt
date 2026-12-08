@@ -106,27 +106,37 @@ class BookPerformanceBenchmarkTest {
         )
         val bytes = baos.toByteArray()
 
-        // Prepend UTF-8 BOM and verify streaming summary & full load
-        val withBom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + bytes
+        // Prepend UTF-8 BOM + heavy cover payload and verify streaming summary skips cover & full load preserves it
+        val withCover = ByteArrayOutputStream().apply {
+            ProjectJsonSerializer.writeJsonToStream(
+                outputStream = this,
+                chapters = chapters,
+                fontSizePt = 14,
+                includeCover = true,
+                coverDataUri = "data:image/png;base64," + "A".repeat(4096),
+                bookTitle = "Libro de Prueba"
+            )
+        }.toByteArray()
+        val withBom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + withCover
         val summary = withBom.inputStream().use {
             ProjectJsonSerializer.readSummaryFromStream(it, "Libro_de_Prueba.json")
         }
         assertNotNull(summary)
         assertEquals(4, summary!!.chapterCount)
         assertEquals(14, summary.fontSizePt)
-        assertNull(summary.coverDataUri)
 
         val loaded = withBom.inputStream().use {
             ProjectJsonSerializer.fromJsonFromStream(it, "Libro_de_Prueba.json")
         }
         assertEquals(4, loaded.chapters.size)
+        assertTrue(loaded.includeCover)
         assertEquals(chapters[0].textValue.text, loaded.chapters[0].textValue.text)
 
-        // Explicit "cover": null handling
-        val nullCoverJson = """{"chapters":[{"text":"Hola","images":{}}],"fontSize":"12","cover":null,"bookTitle":"Mi Obra"}"""
-        val nullSummary = ProjectJsonSerializer.readSummaryOrNull(nullCoverJson, "Mi_Obra.json")
-        assertNotNull(nullSummary)
-        assertNull(nullSummary!!.coverDataUri)
+        // Explicit "cover": null and non-standard escaped single quote handling
+        val edgeJson = """{"chapters":[{"text":"Hola \'mundo\'","images":{}}],"fontSize":"12","cover":null,"bookTitle":"Mi Obra"}"""
+        val edgeSummary = ProjectJsonSerializer.readSummaryOrNull(edgeJson, "Mi_Obra.json")
+        assertNotNull(edgeSummary)
+        assertEquals(1, edgeSummary!!.chapterCount)
     }
 
     @Test

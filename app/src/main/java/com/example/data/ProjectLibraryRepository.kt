@@ -28,9 +28,9 @@ class ProjectLibraryRepository(context: Context) {
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun getSavedViewMode(): LibraryViewMode {
-        val raw = prefs.getString(KEY_VIEW_MODE, LibraryViewMode.GRID.name)
-        return runCatching { LibraryViewMode.valueOf(raw ?: "GRID") }
-            .getOrDefault(LibraryViewMode.GRID)
+        val raw = prefs.getString(KEY_VIEW_MODE, LibraryViewMode.LIST.name)
+        return runCatching { LibraryViewMode.valueOf(raw ?: LibraryViewMode.LIST.name) }
+            .getOrDefault(LibraryViewMode.LIST)
     }
 
     fun saveViewMode(mode: LibraryViewMode) {
@@ -140,38 +140,46 @@ class ProjectLibraryRepository(context: Context) {
                 val modIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
 
                 while (c.moveToNext()) {
-                    val docId = if (idIdx >= 0) c.getString(idIdx) else continue
-                    val displayName = if (nameIdx >= 0) c.getString(nameIdx) else continue
-                    val mime = if (mimeIdx >= 0) c.getString(mimeIdx) ?: "" else ""
-                    val lastMod = if (modIdx >= 0) c.getLong(modIdx) else 0L
+                    val docId = if (idIdx >= 0 && !c.isNull(idIdx)) c.getString(idIdx) else null
+                    val displayName = if (nameIdx >= 0 && !c.isNull(nameIdx)) c.getString(nameIdx) else null
+                    if (docId.isNullOrBlank() || displayName.isNullOrBlank()) continue
+                    if (displayName.startsWith(".")) continue
+
+                    val mime = if (mimeIdx >= 0 && !c.isNull(mimeIdx)) c.getString(mimeIdx) ?: "" else ""
+                    val lastMod = if (modIdx >= 0 && !c.isNull(modIdx)) c.getLong(modIdx) else 0L
 
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                        if (!displayName.startsWith(".")) {
-                            outSubfolderIds.add(docId)
-                        }
+                        outSubfolderIds.add(docId)
                         continue
                     }
 
                     val isJson = displayName.endsWith(".json", ignoreCase = true) ||
-                        mime.equals("application/json", ignoreCase = true)
+                        mime.equals("application/json", ignoreCase = true) ||
+                        mime.equals("text/json", ignoreCase = true)
                     if (!isJson) continue
 
-                    val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                    val summary = readSummarySafely(docUri, displayName) ?: continue
-                    val cleanTitle = summary.title
-                        ?: displayName.removeSuffix(".json").removeSuffix(".JSON")
+                    try {
+                        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                        val summary = readSummarySafely(docUri, displayName)
+                        val fallbackTitle = displayName
+                            .removeSuffix(".json")
+                            .removeSuffix(".JSON")
+                            .ifBlank { displayName }
+                        val cleanTitle = summary?.title?.takeIf { it.isNotBlank() } ?: fallbackTitle
 
-                    outBooks.add(
-                        BookLibraryItem(
-                            documentUriString = docUri.toString(),
-                            fileName = displayName,
-                            displayTitle = cleanTitle,
-                            chapterCount = summary.chapterCount,
-                            lastModifiedMillis = lastMod,
-                            coverDataUri = summary.coverDataUri,
-                            fontSizePt = summary.fontSizePt
+                        outBooks.add(
+                            BookLibraryItem(
+                                documentUriString = docUri.toString(),
+                                fileName = displayName,
+                                displayTitle = cleanTitle,
+                                chapterCount = summary?.chapterCount ?: 0,
+                                lastModifiedMillis = lastMod,
+                                fontSizePt = summary?.fontSizePt ?: 12
+                            )
                         )
-                    )
+                    } catch (_: Throwable) {
+                        // Never let a single unreadable entry abort scanning the remaining folder
+                    }
                 }
             }
             true
@@ -414,7 +422,7 @@ class ProjectLibraryRepository(context: Context) {
     companion object {
         private const val PREFS_NAME = "book_library_prefs"
         private const val KEY_TREE_URI = "linked_folder_tree_uri"
-        private const val KEY_VIEW_MODE = "library_view_mode"
+        private const val KEY_VIEW_MODE = "library_view_mode_v2"
         private const val DRAFT_FILE_NAME = "active_draft_backup.json"
     }
 }

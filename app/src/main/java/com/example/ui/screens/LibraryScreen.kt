@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import android.text.format.DateFormat
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,8 +12,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -80,7 +77,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -98,7 +94,6 @@ import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.TextPromptDialog
 import com.example.ui.theme.BookPalette
 import com.example.ui.theme.PlusJakartaSansFamily
-import com.example.util.rememberDataUriImageBitmap
 import java.util.Date
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -264,10 +259,13 @@ fun LibraryScreen(
                 } else {
                     LinkedLibraryControls(
                         folderName = state.linkedFolderName ?: "Carpeta vinculada",
+                        bookCount = state.libraryBooks.size,
+                        isLoading = state.isLoadingLibrary,
                         searchQuery = state.librarySearchQuery,
                         viewMode = state.libraryViewMode,
                         showSortMenu = showSortMenu,
                         onSearchQueryChange = onSearchQueryChange,
+                        onRefreshClick = onRefreshClick,
                         onToggleSortMenu = { showSortMenu = it },
                         onSortSelected = {
                             showSortMenu = false
@@ -277,13 +275,20 @@ fun LibraryScreen(
                     )
 
                     if (state.isLoadingLibrary) {
-                        Box(
+                        Column(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .weight(1f),
-                            contentAlignment = Alignment.Center
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
                         ) {
                             CircularProgressIndicator(color = BookPalette.HeaderNavy)
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(
+                                text = "Escaneando archivos JSON en la carpeta…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = BookPalette.MutedText
+                            )
                         }
                     } else if (filteredBooks.isEmpty()) {
                         EmptyFolderBooksState(
@@ -462,10 +467,13 @@ private fun CleanHomeCreateState(
 @Composable
 private fun LinkedLibraryControls(
     folderName: String,
+    bookCount: Int,
+    isLoading: Boolean,
     searchQuery: String,
     viewMode: LibraryViewMode,
     showSortMenu: Boolean,
     onSearchQueryChange: (String) -> Unit,
+    onRefreshClick: () -> Unit,
     onToggleSortMenu: (Boolean) -> Unit,
     onSortSelected: (LibrarySortOption) -> Unit,
     onToggleViewMode: () -> Unit
@@ -479,21 +487,49 @@ private fun LinkedLibraryControls(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Icon(
-                imageVector = Icons.Filled.Folder,
-                contentDescription = null,
-                tint = BookPalette.MutedText,
-                modifier = Modifier.size(15.dp)
-            )
-            Text(
-                text = folderName,
-                style = MaterialTheme.typography.bodySmall,
-                color = BookPalette.MutedText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Folder,
+                    contentDescription = null,
+                    tint = BookPalette.MutedText,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "$folderName ($bookCount JSON)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = BookPalette.MutedText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            OutlinedButton(
+                onClick = onRefreshClick,
+                enabled = !isLoading,
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                border = BorderStroke(1.dp, BookPalette.SubtleBorder),
+                modifier = Modifier.testTag("library_refresh_inline_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = BookPalette.HeaderNavy
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.library_refresh),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = BookPalette.InkPrimary
+                )
+            }
         }
 
         Row(
@@ -637,11 +673,6 @@ private fun BookLibraryGridCard(
     onDeleteClick: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val coverBmp = if (item.coverDataUri != null) {
-        rememberDataUriImageBitmap(dataUri = item.coverDataUri, maxSizePx = 360)
-    } else {
-        null
-    }
 
     Surface(
         modifier = Modifier
@@ -653,81 +684,38 @@ private fun BookLibraryGridCard(
         color = BookPalette.CardSurface,
         border = BorderStroke(1.dp, BookPalette.SubtleBorder)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(0.70f)
-                    .background(BookPalette.TonalSurface)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                if (coverBmp != null) {
-                    Image(
-                        bitmap = coverBmp,
-                        contentDescription = item.displayTitle,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    // Clean hardcover book placeholder with spine strip and centered title
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color(0xFF1E293B))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(10.dp)
-                                .fillMaxHeight()
-                                .background(Color(0xFF0F172A))
-                        )
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 12.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.SpaceBetween,
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.MenuBook,
-                                contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.55f),
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Text(
-                                text = item.displayTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = Color.White,
-                                textAlign = TextAlign.Center,
-                                maxLines = 4,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .width(36.dp)
-                                    .height(2.dp)
-                                    .background(Color.White.copy(alpha = 0.35f))
-                            )
-                        }
-                    }
-                }
-
                 Box(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
+                        .size(40.dp)
+                        .background(BookPalette.TonalSurface, RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.48f))
-                            .clickable { menuExpanded = true },
-                        contentAlignment = Alignment.Center
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                        contentDescription = null,
+                        tint = BookPalette.HeaderNavy,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Box {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.MoreVert,
                             contentDescription = stringResource(R.string.cd_more_options),
-                            tint = Color.White,
+                            tint = BookPalette.MutedText,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -741,25 +729,29 @@ private fun BookLibraryGridCard(
                     )
                 }
             }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 10.dp)
-            ) {
-                Text(
-                    text = item.displayTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = BookPalette.InkPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(3.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = item.displayTitle,
+                style = MaterialTheme.typography.titleMedium,
+                color = BookPalette.InkPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = item.fileName,
+                style = MaterialTheme.typography.bodySmall,
+                color = BookPalette.MutedText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (item.chapterCount > 0) {
+                Spacer(modifier = Modifier.height(2.dp))
                 val chaptersLabel = if (item.chapterCount == 1) "1 capítulo" else "${item.chapterCount} capítulos"
                 Text(
                     text = chaptersLabel,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = BookPalette.MutedText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = BookPalette.HeaderNavy,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -777,11 +769,6 @@ private fun BookLibraryRow(
     onDeleteClick: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val coverBmp = if (item.coverDataUri != null) {
-        rememberDataUriImageBitmap(dataUri = item.coverDataUri, maxSizePx = 160)
-    } else {
-        null
-    }
     val formattedDate = remember(item.lastModifiedMillis) {
         if (item.lastModifiedMillis > 0L) {
             DateFormat.format("dd MMM yyyy", Date(item.lastModifiedMillis)).toString()
@@ -806,33 +793,22 @@ private fun BookLibraryRow(
                 .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (coverBmp != null) {
-                Image(
-                    bitmap = coverBmp,
-                    contentDescription = item.displayTitle,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(width = 48.dp, height = 68.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .border(1.dp, BookPalette.SubtleBorder, RoundedCornerShape(6.dp))
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .background(BookPalette.TonalSurface, RoundedCornerShape(10.dp))
+                    .border(1.dp, BookPalette.SubtleBorder, RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                    contentDescription = null,
+                    tint = BookPalette.HeaderNavy,
+                    modifier = Modifier.size(22.dp)
                 )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(width = 48.dp, height = 68.dp)
-                        .background(Color(0xFF1E293B), RoundedCornerShape(6.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.MenuBook,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.8f),
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
             }
 
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -842,11 +818,19 @@ private fun BookLibraryRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                val chaptersLabel = if (item.chapterCount == 1) "1 capítulo" else "${item.chapterCount} capítulos"
-                val meta = if (formattedDate.isNotEmpty()) "$chaptersLabel · $formattedDate" else chaptersLabel
+                Spacer(modifier = Modifier.height(3.dp))
+                val chaptersLabel = when {
+                    item.chapterCount == 1 -> "1 capítulo"
+                    item.chapterCount > 1 -> "${item.chapterCount} capítulos"
+                    else -> null
+                }
+                val metaParts = buildList {
+                    add(item.fileName)
+                    if (chaptersLabel != null) add(chaptersLabel)
+                    if (formattedDate.isNotEmpty()) add(formattedDate)
+                }
                 Text(
-                    text = meta,
+                    text = metaParts.joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
                     color = BookPalette.MutedText,
                     maxLines = 1,

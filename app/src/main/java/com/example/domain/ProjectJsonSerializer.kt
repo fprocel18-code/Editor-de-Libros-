@@ -25,8 +25,7 @@ data class LoadedProject(
 data class ProjectMetadataSummary(
     val title: String?,
     val chapterCount: Int,
-    val fontSizePt: Int,
-    val coverDataUri: String?
+    val fontSizePt: Int
 )
 
 object ProjectJsonSerializer {
@@ -198,8 +197,8 @@ object ProjectJsonSerializer {
     }
 
     /**
-     * Zero-DOM streaming JSON scanner: extracts only bookTitle, fontSize, cover, and chapter count,
-     * skipping chapter texts and embedded Base64 images without allocating Strings for them.
+     * Zero-DOM streaming JSON scanner: extracts only bookTitle, fontSize, and chapter count,
+     * skipping chapter texts, embedded Base64 images, and cover data without allocating Strings.
      */
     fun readSummaryFromStream(inputStream: InputStream, fileName: String? = null): ProjectMetadataSummary? {
         return try {
@@ -207,7 +206,6 @@ object ProjectJsonSerializer {
             var hasChaptersArray = false
             var chapterCount = 0
             var fontSize = 12
-            var cover: String? = null
             var storedBookTitle: String? = null
 
             BufferedReader(InputStreamReader(bis, Charsets.UTF_8), 16 * 1024).use { br ->
@@ -239,9 +237,6 @@ object ProjectJsonSerializer {
                         "fontSize" -> {
                             fontSize = readFontSize(p)
                         }
-                        "cover" -> {
-                            cover = readNullableString(p)
-                        }
                         "bookTitle" -> {
                             storedBookTitle = readNullableString(p)
                         }
@@ -250,7 +245,6 @@ object ProjectJsonSerializer {
                 }
             }
 
-            if (!hasChaptersArray) return null
             val fileBaseTitle = fileName
                 ?.removeSuffix(".json")
                 ?.removeSuffix(".JSON")
@@ -258,9 +252,8 @@ object ProjectJsonSerializer {
 
             ProjectMetadataSummary(
                 title = fileBaseTitle ?: storedBookTitle,
-                chapterCount = chapterCount.coerceAtLeast(1),
-                fontSizePt = fontSize,
-                coverDataUri = cover
+                chapterCount = if (hasChaptersArray) chapterCount.coerceAtLeast(1) else 0,
+                fontSizePt = fontSize
             )
         } catch (_: Throwable) {
             null
@@ -486,7 +479,8 @@ object ProjectJsonSerializer {
                             }
                             sb.append(code.toChar())
                         }
-                        else -> throw IllegalArgumentException("Invalid escape '\\${esc.toChar()}'")
+                        -1 -> throw EOFException("Unterminated escape")
+                        else -> sb.append(esc.toChar())
                     }
                 } else {
                     sb.append(c.toChar())

@@ -148,7 +148,7 @@ fun BookGeneratorScreen(
                 snackbarHostState = snackbarHostState,
                 onLinkFolderClick = { linkFolderLauncher.launch(null) },
                 onUnlinkFolderClick = { viewModel.unlinkFolder(context) },
-                onRefreshClick = { viewModel.refreshLibrary(context) },
+                onRefreshClick = { viewModel.refreshLibrary(context, userInitiated = true) },
                 onOpenStandaloneJsonClick = {
                     loadProjectLauncher.launch(arrayOf("application/json", "*/*"))
                 },

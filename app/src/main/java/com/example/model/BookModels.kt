@@ -52,7 +52,6 @@ data class BookLibraryItem(
     val displayTitle: String,
     val chapterCount: Int,
     val lastModifiedMillis: Long,
-    val coverDataUri: String?,
     val fontSizePt: Int
 )
 

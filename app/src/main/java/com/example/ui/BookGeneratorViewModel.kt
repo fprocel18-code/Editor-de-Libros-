@@ -54,7 +54,7 @@ data class BookUiState(
     val libraryBooks: List<BookLibraryItem> = emptyList(),
     val librarySearchQuery: String = "",
     val librarySortOption: LibrarySortOption = LibrarySortOption.RECENT,
-    val libraryViewMode: LibraryViewMode = LibraryViewMode.GRID,
+    val libraryViewMode: LibraryViewMode = LibraryViewMode.LIST,
     // Active book workspace
     val currentBookUriString: String? = null,
     val bookTitle: String = "",
@@ -143,7 +143,16 @@ class BookGeneratorViewModel : ViewModel() {
         refreshLibrary(context)
     }
 
-    fun refreshLibrary(context: Context) {
+    fun refreshLibrary(
+        context: Context,
+        userInitiated: Boolean = false,
+        justLinkedFolder: Boolean = false
+    ) {
+        val previousUris = if (userInitiated) {
+            _uiState.value.libraryBooks.mapTo(HashSet()) { it.documentUriString }
+        } else {
+            emptySet()
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingLibrary = true) }
             when (val result = repo(context).loadLibrary()) {
@@ -170,13 +179,33 @@ class BookGeneratorViewModel : ViewModel() {
                     }
                 }
                 is LibraryLoadResult.Ready -> {
+                    val feedback = when {
+                        justLinkedFolder -> if (result.books.isEmpty()) {
+                            "Carpeta vinculada. No se encontraron archivos .json todavía."
+                        } else {
+                            "Carpeta vinculada: ${result.books.size} libro(s) JSON encontrados."
+                        }
+                        userInitiated -> {
+                            val addedCount = result.books.count { it.documentUriString !in previousUris }
+                            when {
+                                result.books.isEmpty() ->
+                                    "Carpeta escaneada: no se encontraron archivos .json."
+                                addedCount > 0 ->
+                                    "Se incorporaron $addedCount libro(s) JSON nuevo(s). Total: ${result.books.size}."
+                                else ->
+                                    "Biblioteca actualizada: ${result.books.size} libro(s) JSON al día."
+                            }
+                        }
+                        else -> null
+                    }
                     _uiState.update {
                         it.copy(
                             isFolderLinked = true,
                             folderPermissionLost = false,
                             linkedFolderName = result.folderName,
                             libraryBooks = result.books,
-                            isLoadingLibrary = false
+                            isLoadingLibrary = false,
+                            snackbarMessage = feedback ?: it.snackbarMessage
                         )
                     }
                 }
@@ -187,8 +216,7 @@ class BookGeneratorViewModel : ViewModel() {
     fun linkFolder(context: Context, treeUri: Uri) {
         val ok = repo(context).linkFolder(treeUri)
         if (ok) {
-            refreshLibrary(context)
-            _uiState.update { it.copy(snackbarMessage = "Carpeta vinculada correctamente.") }
+            refreshLibrary(context, userInitiated = false, justLinkedFolder = true)
         } else {
             _uiState.update { it.copy(snackbarMessage = "No se pudo obtener permiso permanente de la carpeta.") }
         }
