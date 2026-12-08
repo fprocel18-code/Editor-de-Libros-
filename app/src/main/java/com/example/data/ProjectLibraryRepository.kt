@@ -9,6 +9,7 @@ import com.example.domain.LoadedProject
 import com.example.domain.ProjectJsonSerializer
 import com.example.model.BookLibraryItem
 import com.example.model.ChapterState
+import com.example.model.LibraryViewMode
 import com.example.util.ImageUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -25,13 +26,13 @@ class ProjectLibraryRepository(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun getSavedViewMode(): com.example.model.LibraryViewMode {
-        val raw = prefs.getString(KEY_VIEW_MODE, com.example.model.LibraryViewMode.GRID.name)
-        return runCatching { com.example.model.LibraryViewMode.valueOf(raw ?: "GRID") }
-            .getOrDefault(com.example.model.LibraryViewMode.GRID)
+    fun getSavedViewMode(): LibraryViewMode {
+        val raw = prefs.getString(KEY_VIEW_MODE, LibraryViewMode.GRID.name)
+        return runCatching { LibraryViewMode.valueOf(raw ?: "GRID") }
+            .getOrDefault(LibraryViewMode.GRID)
     }
 
-    fun saveViewMode(mode: com.example.model.LibraryViewMode) {
+    fun saveViewMode(mode: LibraryViewMode) {
         prefs.edit().putString(KEY_VIEW_MODE, mode.name).apply()
     }
 
@@ -40,24 +41,23 @@ class ProjectLibraryRepository(context: Context) {
         return runCatching { Uri.parse(raw) }.getOrNull()
     }
 
-    fun hasPersistedReadWritePermission(treeUri: Uri): Boolean {
-        val persisted = appContext.contentResolver.persistedUriPermissions
-        return persisted.any {
-            it.uri == treeUri && it.isReadPermission && it.isWritePermission
-        }
-    }
-
     fun linkFolder(treeUri: Uri): Boolean {
-        return try {
-            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            appContext.contentResolver.takePersistableUriPermission(treeUri, flags)
-            prefs.edit().putString(KEY_TREE_URI, treeUri.toString()).apply()
-            true
+        val rwFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        try {
+            appContext.contentResolver.takePersistableUriPermission(treeUri, rwFlags)
         } catch (_: SecurityException) {
-            false
+            try {
+                appContext.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+                // Keep URI saved anyway; direct query in loadLibrary will verify real access
+            }
         } catch (_: Exception) {
-            false
         }
+        prefs.edit().putString(KEY_TREE_URI, treeUri.toString()).commit()
+        return true
     }
 
     fun unlinkFolder() {
@@ -69,25 +69,59 @@ class ProjectLibraryRepository(context: Context) {
             } catch (_: Exception) {
             }
         }
-        prefs.edit().remove(KEY_TREE_URI).apply()
+        prefs.edit().remove(KEY_TREE_URI).commit()
     }
 
     suspend fun loadLibrary(): LibraryLoadResult = withContext(Dispatchers.IO) {
         val treeUri = getSavedFolderUri() ?: return@withContext LibraryLoadResult.NotLinked
-        if (!hasPersistedReadWritePermission(treeUri)) {
-            val fallbackName = treeUri.lastPathSegment?.substringAfterLast(':')
+        val fallbackName = treeUri.lastPathSegment?.substringAfterLast(':')?.ifBlank { null }
+
+        val rootDocId = try {
+            DocumentsContract.getTreeDocumentId(treeUri)
+        } catch (_: Exception) {
             return@withContext LibraryLoadResult.PermissionLost(fallbackName)
         }
 
-        val folderName = queryFolderDisplayName(treeUri)
+        val folderName = queryFolderDisplayName(treeUri, rootDocId) ?: fallbackName ?: "Carpeta vinculada"
         val books = ArrayList<BookLibraryItem>()
-        val childrenUri = try {
-            DocumentsContract.buildChildDocumentsUriUsingTree(
-                treeUri,
-                DocumentsContract.getTreeDocumentId(treeUri)
-            )
-        } catch (_: Exception) {
+        val subfolderIds = ArrayList<String>()
+
+        val directSuccess = scanDirectory(
+            treeUri = treeUri,
+            parentDocId = rootDocId,
+            outBooks = books,
+            outSubfolderIds = subfolderIds
+        )
+        if (!directSuccess) {
             return@withContext LibraryLoadResult.PermissionLost(folderName)
+        }
+
+        // If user selected a parent folder whose books are in immediate subfolders, discover 1 level deep
+        if (books.isEmpty() && subfolderIds.isNotEmpty()) {
+            val dummySubs = ArrayList<String>()
+            for (subId in subfolderIds.take(15)) {
+                scanDirectory(
+                    treeUri = treeUri,
+                    parentDocId = subId,
+                    outBooks = books,
+                    outSubfolderIds = dummySubs
+                )
+            }
+        }
+
+        LibraryLoadResult.Ready(folderName, books)
+    }
+
+    private fun scanDirectory(
+        treeUri: Uri,
+        parentDocId: String,
+        outBooks: MutableList<BookLibraryItem>,
+        outSubfolderIds: MutableList<String>
+    ): Boolean {
+        val childrenUri = try {
+            DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        } catch (_: Exception) {
+            return false
         }
 
         val projection = arrayOf(
@@ -97,28 +131,38 @@ class ProjectLibraryRepository(context: Context) {
             DocumentsContract.Document.COLUMN_LAST_MODIFIED
         )
 
-        try {
-            appContext.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
-                val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
-                val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+        return try {
+            val cursor = appContext.contentResolver.query(childrenUri, projection, null, null, null)
+                ?: return false
+            cursor.use { c ->
+                val idIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                val modIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
 
-                while (cursor.moveToNext()) {
-                    val docId = if (idIdx >= 0) cursor.getString(idIdx) else continue
-                    val displayName = if (nameIdx >= 0) cursor.getString(nameIdx) else continue
-                    val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx) else ""
-                    val lastMod = if (modIdx >= 0) cursor.getLong(modIdx) else 0L
+                while (c.moveToNext()) {
+                    val docId = if (idIdx >= 0) c.getString(idIdx) else continue
+                    val displayName = if (nameIdx >= 0) c.getString(nameIdx) else continue
+                    val mime = if (mimeIdx >= 0) c.getString(mimeIdx) ?: "" else ""
+                    val lastMod = if (modIdx >= 0) c.getLong(modIdx) else 0L
 
-                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) continue
-                    if (!displayName.endsWith(".json", ignoreCase = true)) continue
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        if (!displayName.startsWith(".")) {
+                            outSubfolderIds.add(docId)
+                        }
+                        continue
+                    }
+
+                    val isJson = displayName.endsWith(".json", ignoreCase = true) ||
+                        mime.equals("application/json", ignoreCase = true)
+                    if (!isJson) continue
 
                     val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                     val summary = readSummarySafely(docUri, displayName) ?: continue
                     val cleanTitle = summary.title
                         ?: displayName.removeSuffix(".json").removeSuffix(".JSON")
 
-                    books.add(
+                    outBooks.add(
                         BookLibraryItem(
                             documentUriString = docUri.toString(),
                             fileName = displayName,
@@ -131,23 +175,26 @@ class ProjectLibraryRepository(context: Context) {
                     )
                 }
             }
+            true
         } catch (_: SecurityException) {
-            return@withContext LibraryLoadResult.PermissionLost(folderName)
+            false
         } catch (_: Exception) {
-            return@withContext LibraryLoadResult.Ready(folderName, emptyList())
+            false
         }
-
-        LibraryLoadResult.Ready(folderName, books)
     }
 
     suspend fun createBookInLinkedFolder(title: String): Pair<Uri, LoadedProject>? = withContext(Dispatchers.IO) {
         val treeUri = getSavedFolderUri() ?: return@withContext null
-        if (!hasPersistedReadWritePermission(treeUri)) return@withContext null
 
-        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(
-            treeUri,
-            DocumentsContract.getTreeDocumentId(treeUri)
-        )
+        val parentDocUri = try {
+            DocumentsContract.buildDocumentUriUsingTree(
+                treeUri,
+                DocumentsContract.getTreeDocumentId(treeUri)
+            )
+        } catch (_: Exception) {
+            return@withContext null
+        }
+
         val cleanTitle = title.trim().ifEmpty { "Nuevo Libro" }
         val fileBase = BookTextProcessor.sanitizeBookFileName(cleanTitle)
         val targetName = "$fileBase.json"
@@ -197,7 +244,7 @@ class ProjectLibraryRepository(context: Context) {
                 ?.use { it.readText() }
                 ?: return@withContext null
             ProjectJsonSerializer.fromJson(content, fileName)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
     }
@@ -236,13 +283,16 @@ class ProjectLibraryRepository(context: Context) {
 
     suspend fun duplicateBookDocument(sourceUri: Uri, suggestedTitle: String): Uri? = withContext(Dispatchers.IO) {
         val treeUri = getSavedFolderUri() ?: return@withContext null
-        if (!hasPersistedReadWritePermission(treeUri)) return@withContext null
-
         val loaded = openProjectDocument(sourceUri) ?: return@withContext null
-        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(
-            treeUri,
-            DocumentsContract.getTreeDocumentId(treeUri)
-        )
+        val parentDocUri = try {
+            DocumentsContract.buildDocumentUriUsingTree(
+                treeUri,
+                DocumentsContract.getTreeDocumentId(treeUri)
+            )
+        } catch (_: Exception) {
+            return@withContext null
+        }
+
         val cleanBase = BookTextProcessor.sanitizeBookFileName("$suggestedTitle (copia)")
         val createdUri = try {
             DocumentsContract.createDocument(
@@ -299,7 +349,7 @@ class ProjectLibraryRepository(context: Context) {
             ?.bufferedReader(Charsets.UTF_8)
             ?.use { it.readText() }
         if (text != null) ProjectJsonSerializer.readSummaryOrNull(text, displayName) else null
-    } catch (_: Exception) {
+    } catch (_: Throwable) {
         null
     }
 
@@ -318,12 +368,9 @@ class ProjectLibraryRepository(context: Context) {
         }
     }
 
-    private fun queryFolderDisplayName(treeUri: Uri): String {
+    private fun queryFolderDisplayName(treeUri: Uri, rootDocId: String): String? {
         return try {
-            val docUri = DocumentsContract.buildDocumentUriUsingTree(
-                treeUri,
-                DocumentsContract.getTreeDocumentId(treeUri)
-            )
+            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
             appContext.contentResolver.query(
                 docUri,
                 arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
@@ -339,9 +386,9 @@ class ProjectLibraryRepository(context: Context) {
                     }
                 }
             }
-            treeUri.lastPathSegment?.substringAfterLast(':')?.ifBlank { null } ?: "Carpeta vinculada"
+            null
         } catch (_: Exception) {
-            treeUri.lastPathSegment?.substringAfterLast(':')?.ifBlank { null } ?: "Carpeta vinculada"
+            null
         }
     }
 

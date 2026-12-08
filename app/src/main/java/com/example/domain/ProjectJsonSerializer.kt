@@ -56,10 +56,11 @@ object ProjectJsonSerializer {
     }
 
     fun fromJson(jsonString: String, fileName: String? = null): LoadedProject {
-        val root = JSONObject(jsonString)
+        val cleanJson = jsonString.trimStart('\uFEFF').trim()
+        val root = JSONObject(cleanJson)
         val parsedChapters = ArrayList<ChapterState>()
 
-        if (root.has("chapters")) {
+        if (root.has("chapters") && !root.isNull("chapters")) {
             val chaptersArr = root.getJSONArray("chapters")
             for (i in 0 until chaptersArr.length()) {
                 val item = chaptersArr.get(i)
@@ -68,8 +69,8 @@ object ProjectJsonSerializer {
                         parsedChapters.add(ChapterState(textValue = TextFieldValue(item)))
                     }
                     is JSONObject -> {
-                        val text = item.optString("text", "")
-                        val explicitTitle = item.optString("title", "").trim()
+                        val text = if (item.isNull("text")) "" else item.optString("text", "")
+                        val explicitTitle = if (item.isNull("title")) "" else item.optString("title", "").trim()
                         val resolvedTitle = explicitTitle.ifBlank {
                             BookTextProcessor.extractFirstHeadingTitle(text, "")
                         }
@@ -79,7 +80,9 @@ object ProjectJsonSerializer {
                             val keys = imagesObj.keys()
                             while (keys.hasNext()) {
                                 val key = keys.next()
-                                imagesMap[key] = imagesObj.optString(key, "")
+                                if (!imagesObj.isNull(key)) {
+                                    imagesMap[key] = imagesObj.optString(key, "")
+                                }
                             }
                         }
                         parsedChapters.add(
@@ -99,19 +102,19 @@ object ProjectJsonSerializer {
         }
 
         val fontSize = when {
-            root.has("fontSize") -> {
+            root.has("fontSize") && !root.isNull("fontSize") -> {
                 val raw = root.opt("fontSize")?.toString()?.toIntOrNull() ?: 12
                 raw.coerceIn(8, 32)
             }
             else -> 12
         }
 
-        val cover = root.optString("cover", "").takeIf { it.isNotBlank() }
+        val cover = safeNonNullString(root, "cover")
         val fileBaseTitle = fileName
             ?.removeSuffix(".json")
             ?.removeSuffix(".JSON")
             ?.takeIf { it.isNotBlank() }
-        val storedBookTitle = root.optString("bookTitle", "").trim().takeIf { it.isNotEmpty() }
+        val storedBookTitle = safeNonNullString(root, "bookTitle")
 
         return LoadedProject(
             title = fileBaseTitle ?: storedBookTitle,
@@ -124,24 +127,36 @@ object ProjectJsonSerializer {
 
     fun readSummaryOrNull(jsonString: String, fileName: String? = null): ProjectMetadataSummary? {
         return try {
-            val root = JSONObject(jsonString)
-            if (!root.has("chapters")) return null
+            val cleanJson = jsonString.trimStart('\uFEFF').trim()
+            if (cleanJson.isEmpty()) return null
+            val root = JSONObject(cleanJson)
+            if (!root.has("chapters") || root.isNull("chapters")) return null
             val chaptersArr = root.optJSONArray("chapters") ?: return null
-            val fontSize = (root.opt("fontSize")?.toString()?.toIntOrNull() ?: 12).coerceIn(8, 32)
-            val cover = root.optString("cover", "").takeIf { it.isNotBlank() }
+            val fontSize = if (!root.isNull("fontSize")) {
+                (root.opt("fontSize")?.toString()?.toIntOrNull() ?: 12).coerceIn(8, 32)
+            } else {
+                12
+            }
+            val cover = safeNonNullString(root, "cover")
             val fileBaseTitle = fileName
                 ?.removeSuffix(".json")
                 ?.removeSuffix(".JSON")
                 ?.takeIf { it.isNotBlank() }
-            val storedBookTitle = root.optString("bookTitle", "").trim().takeIf { it.isNotEmpty() }
+            val storedBookTitle = safeNonNullString(root, "bookTitle")
             ProjectMetadataSummary(
                 title = fileBaseTitle ?: storedBookTitle,
                 chapterCount = chaptersArr.length().coerceAtLeast(1),
                 fontSizePt = fontSize,
                 coverDataUri = cover
             )
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
+    }
+
+    private fun safeNonNullString(obj: JSONObject, key: String): String? {
+        if (!obj.has(key) || obj.isNull(key)) return null
+        val raw = obj.optString(key, "").trim()
+        return raw.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
     }
 }
