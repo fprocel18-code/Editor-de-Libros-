@@ -144,7 +144,9 @@ object EpubBookExporter {
             closeLists()
 
             val chapterId = "chapter_${index + 1}"
-            val chapterTitle = BookTextProcessor.extractFirstHeadingTitle(rawText, "Capítulo ${index + 1}")
+            val chapterTitle = chapter.customTitle.ifBlank {
+                BookTextProcessor.extractFirstHeadingTitle(rawText, "Capítulo ${index + 1}")
+            }
             navPoints.append("""<navPoint id="navPoint-$playOrder" playOrder="$playOrder"><navLabel><text>${escapeXml(chapterTitle)}</text></navLabel><content src="$chapterId.xhtml"/></navPoint>""")
             playOrder++
 

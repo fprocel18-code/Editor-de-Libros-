@@ -21,54 +21,54 @@ val JetBrainsMonoFamily = FontFamily(
 )
 
 object BookPalette {
-    val Background = Color(0xFFF3F4F6)
+    val Background = Color(0xFFF8F9FB)
     val CardSurface = Color(0xFFFFFFFF)
+    val TonalSurface = Color(0xFFF1F5F9)
+    val EditorSurface = Color(0xFFFCFCFD)
+
+    val InkPrimary = Color(0xFF0F172A)
     val HeaderNavy = Color(0xFF1E3A8A)
-    val AccentPurple = Color(0xFF8B5CF6)
-    val AccentPurpleSoft = Color(0xFFF3E8FF)
-    val AccentPurpleText = Color(0xFF6B21A8)
-    val AccentBlue = Color(0xFF3B82F6)
-    val AccentBlueSoft = Color(0xFFDBEAFE)
-    val AccentBlueText = Color(0xFF1D4ED8)
-    val AccentYellow = Color(0xFFEAB308)
-    val AccentYellowBg = Color(0xFFFEFCE8)
-    val AccentYellowBorder = Color(0xFFFEF08A)
-    val AccentYellowText = Color(0xFFCA8A04)
-    val AccentOrange = Color(0xFFF97316)
-    val AccentOrangeSoft = Color(0xFFFFEDD5)
-    val AccentOrangeText = Color(0xFF9A3412)
-    val AccentIndigo = Color(0xFF6366F1)
+    val SlateText = Color(0xFF1E293B)
+    val MutedText = Color(0xFF64748B)
+    val SubtleInk = Color(0xFF94A3B8)
+    val SubtleBorder = Color(0xFFE2E8F0)
+
+    val AccentBlue = Color(0xFF1D4ED8)
+    val AccentBlueSoft = Color(0xFFEFF6FF)
+    val AccentBlueText = Color(0xFF1E40AF)
+
+    val AccentIndigo = Color(0xFF4338CA)
     val AccentIndigoSoft = Color(0xFFEEF2FF)
     val AccentIndigoText = Color(0xFF3730A3)
-    val AccentGreen = Color(0xFF22C55E)
-    val AccentGreenSoft = Color(0xFFDCFCE7)
-    val AccentGreenText = Color(0xFF166534)
-    val AccentEmeraldSoft = Color(0xFFD1FAE5)
+
+    val AccentEmeraldSoft = Color(0xFFECFDF5)
     val AccentEmeraldText = Color(0xFF065F46)
+
+    val AccentAmberSoft = Color(0xFFFFFBEB)
+    val AccentAmberText = Color(0xFF92400E)
+
     val ExportRed = Color(0xFFDC2626)
+    val ExportRedSoft = Color(0xFFFEF2F2)
     val ExportBlue = Color(0xFF2563EB)
-    val ExportGreen = Color(0xFF16A34A)
-    val SubtleBorder = Color(0xFFE5E7EB)
-    val MutedText = Color(0xFF4B5563)
-    val SlateText = Color(0xFF1F2937)
+    val ExportGreen = Color(0xFF15803D)
 }
 
 private val LightColors = lightColorScheme(
-    primary = BookPalette.HeaderNavy,
+    primary = BookPalette.InkPrimary,
     onPrimary = Color.White,
     primaryContainer = BookPalette.AccentBlueSoft,
-    onPrimaryContainer = BookPalette.HeaderNavy,
-    secondary = BookPalette.AccentIndigo,
+    onPrimaryContainer = BookPalette.AccentBlueText,
+    secondary = BookPalette.HeaderNavy,
     onSecondary = Color.White,
-    secondaryContainer = BookPalette.AccentIndigoSoft,
-    onSecondaryContainer = BookPalette.AccentIndigoText,
-    tertiary = BookPalette.AccentPurple,
+    secondaryContainer = BookPalette.TonalSurface,
+    onSecondaryContainer = BookPalette.SlateText,
+    tertiary = BookPalette.AccentIndigo,
     onTertiary = Color.White,
     background = BookPalette.Background,
-    onBackground = BookPalette.SlateText,
+    onBackground = BookPalette.InkPrimary,
     surface = BookPalette.CardSurface,
-    onSurface = BookPalette.SlateText,
-    surfaceVariant = Color(0xFFF9FAFB),
+    onSurface = BookPalette.InkPrimary,
+    surfaceVariant = BookPalette.TonalSurface,
     onSurfaceVariant = BookPalette.MutedText,
     outline = BookPalette.SubtleBorder,
     error = BookPalette.ExportRed
@@ -78,8 +78,8 @@ val BookTypography = Typography(
     headlineMedium = TextStyle(
         fontFamily = PlusJakartaSansFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 24.sp,
-        lineHeight = 30.sp
+        fontSize = 22.sp,
+        lineHeight = 28.sp
     ),
     titleLarge = TextStyle(
         fontFamily = PlusJakartaSansFamily,
@@ -90,8 +90,8 @@ val BookTypography = Typography(
     titleMedium = TextStyle(
         fontFamily = PlusJakartaSansFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 22.sp
+        fontSize = 15.sp,
+        lineHeight = 21.sp
     ),
     bodyLarge = TextStyle(
         fontFamily = PlusJakartaSansFamily,
@@ -113,7 +113,7 @@ val BookTypography = Typography(
     ),
     labelLarge = TextStyle(
         fontFamily = PlusJakartaSansFamily,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 13.sp,
         lineHeight = 18.sp
     )

@@ -117,11 +117,30 @@ object BookTextProcessor {
         for (line in formatted.lines()) {
             val match = headingRegex.matchEntire(line.trim())
             if (match != null) {
-                val title = match.groupValues[2].trim()
-                if (title.isNotEmpty()) return title
+                val rawHeading = match.groupValues[2].trim()
+                val cleanTitle = parseInlineMarkdown(rawHeading)
+                    .joinToString("") { it.text }
+                    .trim()
+                if (cleanTitle.isNotEmpty()) return cleanTitle
             }
         }
         return fallback
+    }
+
+    fun resolveAutoChapterTitle(
+        previousText: String,
+        newText: String,
+        currentCustomTitle: String
+    ): String {
+        val oldDetected = extractFirstHeadingTitle(previousText, "")
+        val newDetected = extractFirstHeadingTitle(newText, "")
+        val isPasteOrMajorChange = (newText.length - previousText.length) >= 6 || previousText.isBlank()
+        val wasAutoSynced = currentCustomTitle.isBlank() || currentCustomTitle == oldDetected
+        return when {
+            newDetected.isNotEmpty() && (wasAutoSynced || isPasteOrMajorChange) -> newDetected
+            newDetected.isEmpty() && currentCustomTitle == oldDetected -> ""
+            else -> currentCustomTitle
+        }
     }
 
     fun parseChapterBlocks(
@@ -411,7 +430,11 @@ object BookTextProcessor {
                 trimmed.startsWith("[IMAGEN:", ignoreCase = true) ||
                 trimmed.startsWith("[Insertar imagen:", ignoreCase = true) ||
                 trimmed.startsWith("[[BOOK_IMG:") ||
-                trimmed.startsWith("[[BOOK_TABLE:")
+                trimmed.startsWith("[[BOOK_TABLE:") ||
+                bulletRegex.matches(trimmed) ||
+                orderedRegex.matches(trimmed) ||
+                blockquoteRegex.matches(trimmed) ||
+                hrRegex.matches(trimmed)
             ) {
                 isFirstNonEmptyLine = false
                 formattedLines.add(line)
@@ -441,6 +464,215 @@ object BookTextProcessor {
             formattedLines.add(line)
         }
         return formattedLines.joinToString("\n")
+    }
+
+    enum class EditorLineRole {
+        NORMAL,
+        HEADING_1,
+        HEADING_2,
+        HEADING_3,
+        LIST_ITEM,
+        BLOCKQUOTE,
+        HORIZONTAL_RULE,
+        IMAGE_TAG,
+        TABLE_LINE
+    }
+
+    data class EditorLineClassification(
+        val startIndex: Int,
+        val endIndex: Int,
+        val role: EditorLineRole,
+        val markerPrefixLength: Int = 0
+    )
+
+    fun classifyLinesForEditor(rawText: String): List<EditorLineClassification> {
+        if (rawText.isEmpty()) return emptyList()
+        val lines = rawText.split('\n')
+        val result = ArrayList<EditorLineClassification>(lines.size)
+        var offset = 0
+        var isFirstNonEmptyLine = true
+        var inAsciiTable = false
+
+        for (i in lines.indices) {
+            val line = lines[i]
+            val lineStart = offset
+            val lineEnd = offset + line.length
+            offset = lineEnd + 1
+
+            val trimmed = line.trim()
+            if (trimmed.isEmpty()) {
+                result.add(EditorLineClassification(lineStart, lineEnd, EditorLineRole.NORMAL))
+                continue
+            }
+
+            if (inAsciiTable) {
+                result.add(EditorLineClassification(lineStart, lineEnd, EditorLineRole.TABLE_LINE))
+                if (trimmed.startsWith("+-") || trimmed.startsWith("+=")) {
+                    val nextLine = if (i + 1 < lines.size) lines[i + 1].trim() else ""
+                    if (!nextLine.startsWith("|") && !nextLine.startsWith("+-") && !nextLine.startsWith("+=")) {
+                        inAsciiTable = false
+                    }
+                }
+                isFirstNonEmptyLine = false
+                continue
+            }
+
+            if (trimmed.startsWith("+-") && trimmed.endsWith("+") && trimmed.contains("---")) {
+                inAsciiTable = true
+                isFirstNonEmptyLine = false
+                result.add(EditorLineClassification(lineStart, lineEnd, EditorLineRole.TABLE_LINE))
+                continue
+            }
+
+            if (trimmed.startsWith("[IMAGEN:", ignoreCase = true) ||
+                trimmed.startsWith("[Insertar imagen:", ignoreCase = true)
+            ) {
+                isFirstNonEmptyLine = false
+                result.add(EditorLineClassification(lineStart, lineEnd, EditorLineRole.IMAGE_TAG))
+                continue
+            }
+
+            if (hrRegex.matches(trimmed)) {
+                isFirstNonEmptyLine = false
+                result.add(EditorLineClassification(lineStart, lineEnd, EditorLineRole.HORIZONTAL_RULE))
+                continue
+            }
+
+            if (trimmed.contains("|") || dashLineRegex.containsMatchIn(trimmed)) {
+                isFirstNonEmptyLine = false
+                result.add(EditorLineClassification(lineStart, lineEnd, EditorLineRole.TABLE_LINE))
+                continue
+            }
+
+            val explicitHeading = headingRegex.matchEntire(trimmed)
+            if (explicitHeading != null) {
+                isFirstNonEmptyLine = false
+                val level = explicitHeading.groupValues[1].length
+                val role = when (level) {
+                    1 -> EditorLineRole.HEADING_1
+                    2 -> EditorLineRole.HEADING_2
+                    else -> EditorLineRole.HEADING_3
+                }
+                val leadingSpaces = line.indexOf('#').coerceAtLeast(0)
+                val hashesEnd = leadingSpaces + explicitHeading.groupValues[1].length
+                val prefixLen = if (hashesEnd < line.length && line[hashesEnd] == ' ') {
+                    hashesEnd + 1
+                } else {
+                    hashesEnd
+                }
+                result.add(EditorLineClassification(lineStart, lineEnd, role, prefixLen))
+                continue
+            }
+
+            if (bulletRegex.matches(trimmed) || orderedRegex.matches(trimmed)) {
+                isFirstNonEmptyLine = false
+                result.add(EditorLineClassification(lineStart, lineEnd, EditorLineRole.LIST_ITEM))
+                continue
+            }
+
+            if (blockquoteRegex.matches(trimmed)) {
+                isFirstNonEmptyLine = false
+                result.add(EditorLineClassification(lineStart, lineEnd, EditorLineRole.BLOCKQUOTE))
+                continue
+            }
+
+            if (trimmed.startsWith("<")) {
+                isFirstNonEmptyLine = false
+                result.add(EditorLineClassification(lineStart, lineEnd, EditorLineRole.NORMAL))
+                continue
+            }
+
+            if (isFirstNonEmptyLine) {
+                isFirstNonEmptyLine = false
+                result.add(EditorLineClassification(lineStart, lineEnd, EditorLineRole.HEADING_1))
+                continue
+            }
+
+            val prevLineEmpty = (i == 0 || lines[i - 1].trim().isEmpty())
+            val isShort = trimmed.length < 100
+            val noEndsWithPunctuation = !trailingPunctuationRegex.containsMatchIn(trimmed)
+            val role = if (prevLineEmpty && isShort && noEndsWithPunctuation) {
+                EditorLineRole.HEADING_2
+            } else {
+                EditorLineRole.NORMAL
+            }
+            result.add(EditorLineClassification(lineStart, lineEnd, role))
+        }
+
+        return result
+    }
+
+    fun applyLinePrefixToCurrentLine(
+        value: TextFieldValue,
+        prefix: String
+    ): TextFieldValue {
+        val text = value.text
+        val cursor = value.selection.start.coerceIn(0, text.length)
+        val lineStart = text.lastIndexOf('\n', (cursor - 1).coerceAtLeast(0)).let { idx ->
+            if (cursor == 0 || idx < 0) 0 else idx + 1
+        }
+        val lineEnd = text.indexOf('\n', cursor).let { if (it < 0) text.length else it }
+        val line = text.substring(lineStart, lineEnd)
+        val cleanLine = line.replace(Regex("""^(?:#{1,6}\s*|[-*+]\s+|\d+\.\s+|>\s*)"""), "")
+
+        val alreadyHasSamePrefix = prefix.isNotEmpty() && line.startsWith(prefix)
+        val replacement = if (alreadyHasSamePrefix) cleanLine else "$prefix$cleanLine"
+        val newText = text.substring(0, lineStart) + replacement + text.substring(lineEnd)
+        val delta = replacement.length - line.length
+        val newCursor = (cursor + delta).coerceIn(lineStart, lineStart + replacement.length)
+        return TextFieldValue(newText, TextRange(newCursor))
+    }
+
+    fun wrapSelectionWithMarkers(
+        value: TextFieldValue,
+        openMarker: String,
+        closeMarker: String = openMarker,
+        placeholder: String = "texto"
+    ): TextFieldValue {
+        val text = value.text
+        val start = min(value.selection.start, value.selection.end).coerceIn(0, text.length)
+        val end = maxOf(value.selection.start, value.selection.end).coerceIn(0, text.length)
+        return if (start == end) {
+            val inserted = "$openMarker$placeholder$closeMarker"
+            val newText = text.substring(0, start) + inserted + text.substring(end)
+            TextFieldValue(
+                text = newText,
+                selection = TextRange(start + openMarker.length, start + openMarker.length + placeholder.length)
+            )
+        } else {
+            val selected = text.substring(start, end)
+            val alreadyWrapped = selected.startsWith(openMarker) &&
+                selected.endsWith(closeMarker) &&
+                selected.length >= openMarker.length + closeMarker.length
+            if (alreadyWrapped) {
+                val unwrapped = selected.substring(openMarker.length, selected.length - closeMarker.length)
+                val newText = text.substring(0, start) + unwrapped + text.substring(end)
+                TextFieldValue(newText, TextRange(start, start + unwrapped.length))
+            } else {
+                val wrapped = "$openMarker$selected$closeMarker"
+                val newText = text.substring(0, start) + wrapped + text.substring(end)
+                TextFieldValue(newText, TextRange(start + openMarker.length, start + openMarker.length + selected.length))
+            }
+        }
+    }
+
+    fun insertBlockSnippetAtCursor(
+        value: TextFieldValue,
+        snippet: String
+    ): TextFieldValue {
+        val text = value.text
+        val start = min(value.selection.start, value.selection.end).coerceIn(0, text.length)
+        val end = maxOf(value.selection.start, value.selection.end).coerceIn(0, text.length)
+        val prefixBreak = if (start > 0 && text[start - 1] != '\n') "\n\n" else if (start > 1 && text[start - 2] != '\n') "\n" else ""
+        val suffixBreak = if (end < text.length && text[end] != '\n') "\n\n" else "\n"
+        val fullInsert = "$prefixBreak$snippet$suffixBreak"
+        val newText = text.substring(0, start) + fullInsert + text.substring(end)
+        val cursor = (start + fullInsert.length).coerceIn(0, newText.length)
+        return TextFieldValue(newText, TextRange(cursor))
+    }
+
+    fun applyAutoFormatToFullText(rawText: String): String {
+        return applyAutoFormatLines(rawText)
     }
 
     private fun isGfmTableSeparator(line: String): Boolean {

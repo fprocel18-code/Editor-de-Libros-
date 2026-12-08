@@ -13,19 +13,30 @@ data class LoadedProject(
     val coverDataUri: String?
 )
 
+data class ProjectMetadataSummary(
+    val title: String?,
+    val chapterCount: Int,
+    val fontSizePt: Int,
+    val coverDataUri: String?
+)
+
 object ProjectJsonSerializer {
 
     fun toJson(
         chapters: List<ChapterState>,
         fontSizePt: Int,
         includeCover: Boolean,
-        coverDataUri: String?
+        coverDataUri: String?,
+        bookTitle: String? = null
     ): String {
         val root = JSONObject()
         val chaptersArray = JSONArray()
         for (chapter in chapters) {
             val chapterObj = JSONObject()
             chapterObj.put("text", chapter.textValue.text)
+            if (chapter.customTitle.isNotBlank()) {
+                chapterObj.put("title", chapter.customTitle.trim())
+            }
             val imagesObj = JSONObject()
             for ((k, v) in chapter.images) {
                 imagesObj.put(k, v)
@@ -37,6 +48,9 @@ object ProjectJsonSerializer {
         root.put("fontSize", fontSizePt.toString())
         if (includeCover && !coverDataUri.isNullOrBlank()) {
             root.put("cover", coverDataUri)
+        }
+        if (!bookTitle.isNullOrBlank()) {
+            root.put("bookTitle", bookTitle.trim())
         }
         return root.toString()
     }
@@ -55,6 +69,10 @@ object ProjectJsonSerializer {
                     }
                     is JSONObject -> {
                         val text = item.optString("text", "")
+                        val explicitTitle = item.optString("title", "").trim()
+                        val resolvedTitle = explicitTitle.ifBlank {
+                            BookTextProcessor.extractFirstHeadingTitle(text, "")
+                        }
                         val imagesMap = LinkedHashMap<String, String>()
                         val imagesObj = item.optJSONObject("images")
                         if (imagesObj != null) {
@@ -66,6 +84,7 @@ object ProjectJsonSerializer {
                         }
                         parsedChapters.add(
                             ChapterState(
+                                customTitle = resolvedTitle,
                                 textValue = TextFieldValue(text),
                                 images = imagesMap
                             )
@@ -88,17 +107,41 @@ object ProjectJsonSerializer {
         }
 
         val cover = root.optString("cover", "").takeIf { it.isNotBlank() }
-        val cleanTitle = fileName
+        val fileBaseTitle = fileName
             ?.removeSuffix(".json")
             ?.removeSuffix(".JSON")
             ?.takeIf { it.isNotBlank() }
+        val storedBookTitle = root.optString("bookTitle", "").trim().takeIf { it.isNotEmpty() }
 
         return LoadedProject(
-            title = cleanTitle,
+            title = fileBaseTitle ?: storedBookTitle,
             chapters = parsedChapters,
             fontSizePt = fontSize,
             includeCover = cover != null,
             coverDataUri = cover
         )
+    }
+
+    fun readSummaryOrNull(jsonString: String, fileName: String? = null): ProjectMetadataSummary? {
+        return try {
+            val root = JSONObject(jsonString)
+            if (!root.has("chapters")) return null
+            val chaptersArr = root.optJSONArray("chapters") ?: return null
+            val fontSize = (root.opt("fontSize")?.toString()?.toIntOrNull() ?: 12).coerceIn(8, 32)
+            val cover = root.optString("cover", "").takeIf { it.isNotBlank() }
+            val fileBaseTitle = fileName
+                ?.removeSuffix(".json")
+                ?.removeSuffix(".JSON")
+                ?.takeIf { it.isNotBlank() }
+            val storedBookTitle = root.optString("bookTitle", "").trim().takeIf { it.isNotEmpty() }
+            ProjectMetadataSummary(
+                title = fileBaseTitle ?: storedBookTitle,
+                chapterCount = chaptersArr.length().coerceAtLeast(1),
+                fontSizePt = fontSize,
+                coverDataUri = cover
+            )
+        } catch (_: Exception) {
+            null
+        }
     }
 }

@@ -5,6 +5,30 @@ import androidx.compose.ui.text.input.TextFieldValue
 import java.io.File
 import java.util.UUID
 
+enum class AppWorkspace {
+    LIBRARY,
+    BOOK_ORGANIZATION,
+    CHAPTER_EDITOR
+}
+
+enum class SaveStatus {
+    SAVED,
+    SAVING,
+    UNSAVED,
+    DRAFT_ONLY
+}
+
+enum class LibrarySortOption {
+    RECENT,
+    NAME_ASC,
+    CHAPTERS_DESC
+}
+
+enum class LibraryViewMode {
+    GRID,
+    LIST
+}
+
 enum class PromptAutomationMode {
     NONE,
     DELETE,
@@ -22,8 +46,20 @@ enum class ExportFormat(val extension: String, val mimeType: String, val label: 
 }
 
 @Immutable
+data class BookLibraryItem(
+    val documentUriString: String,
+    val fileName: String,
+    val displayTitle: String,
+    val chapterCount: Int,
+    val lastModifiedMillis: Long,
+    val coverDataUri: String?,
+    val fontSizePt: Int
+)
+
+@Immutable
 data class ChapterState(
     val id: String = UUID.randomUUID().toString(),
+    val customTitle: String = "",
     val textValue: TextFieldValue = TextFieldValue(""),
     val images: Map<String, String> = emptyMap(),
     val markerA: Int? = null,

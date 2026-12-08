@@ -4,87 +4,29 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoStories
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.SaveAlt
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
-import com.example.model.ExportFormat
+import com.example.model.AppWorkspace
 import com.example.model.ExportResult
-import com.example.ui.components.AccentSectionCard
-import com.example.ui.components.ActionChipButton
-import com.example.ui.components.ChapterCard
-import com.example.ui.components.CompactTextField
-import com.example.ui.components.CoverSectionCard
-import com.example.ui.components.FindReplaceCard
-import com.example.ui.components.FontConfigCard
-import com.example.ui.components.FullscreenChapterEditorScreen
-import com.example.ui.components.ProjectManagementCard
-import com.example.ui.components.PromptAutomationCard
-import com.example.ui.theme.BookPalette
+import com.example.ui.components.BookToolsDialog
+import com.example.ui.components.ConfirmDeleteDialog
+import com.example.ui.components.ExportBookDialog
+import com.example.ui.components.ExportReadyDialog
+import com.example.ui.screens.BookOrganizationScreen
+import com.example.ui.screens.ChapterEditorScreen
+import com.example.ui.screens.LibraryScreen
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BookGeneratorScreen(
     viewModel: BookGeneratorViewModel = viewModel()
@@ -96,7 +38,12 @@ fun BookGeneratorScreen(
     var pendingSingleImageChapterId by remember { mutableStateOf<String?>(null) }
     var pendingMultiImageChapterId by remember { mutableStateOf<String?>(null) }
     var pendingSaveExportResult by remember { mutableStateOf<ExportResult?>(null) }
-    var activeEditingChapterId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showExportPickerDialog by remember { mutableStateOf(false) }
+    var showToolsDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        viewModel.initializeLibrary(context)
+    }
 
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage
@@ -106,16 +53,30 @@ fun BookGeneratorScreen(
         }
     }
 
-    val saveProjectLauncher = rememberLauncherForActivityResult(
+    LaunchedEffect(state.lastExportResult) {
+        if (state.lastExportResult != null) {
+            showExportPickerDialog = false
+        }
+    }
+
+    val linkFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            viewModel.linkFolder(context, treeUri)
+        }
+    }
+
+    val saveProjectCopyLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
-        if (uri != null) viewModel.saveProjectToUri(context, uri)
+        if (uri != null) viewModel.saveProjectCopyToUri(context, uri)
     }
 
     val loadProjectLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) viewModel.loadProjectFromUri(context, uri)
+        if (uri != null) viewModel.loadStandaloneProjectFromUri(context, uri)
     }
 
     val coverPickerLauncher = rememberLauncherForActivityResult(
@@ -154,428 +115,169 @@ fun BookGeneratorScreen(
         }
     }
 
-    val fullscreenIndex = state.fullscreenChapterId?.let { fid ->
-        state.chapters.indexOfFirst { it.id == fid }
-    }?.takeIf { it >= 0 }
-
-    if (fullscreenIndex != null) {
-        val chapter = state.chapters[fullscreenIndex]
-        FullscreenChapterEditorScreen(
-            chapterIndex = fullscreenIndex,
-            chapter = chapter,
-            onTextChange = { viewModel.updateChapterText(chapter.id, it) },
-            onInsertCursorImage = {
-                pendingSingleImageChapterId = chapter.id
-                singleImageLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                )
-            },
-            onMarkA = { viewModel.setMarker(chapter.id, isMarkerA = true) },
-            onMarkB = { viewModel.setMarker(chapter.id, isMarkerA = false) },
-            onCopyAB = { viewModel.copyBetweenMarkers(context, chapter.id) },
-            onClose = { viewModel.closeFullscreen() }
-        )
-        return
-    }
-
-    Scaffold(
-        containerColor = BookPalette.Background,
-        contentWindowInsets = WindowInsets.safeDrawing,
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        topBar = {
-            CenterAlignedTopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.header_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = BookPalette.HeaderNavy
-                    )
+    when (state.workspace) {
+        AppWorkspace.LIBRARY -> {
+            LibraryScreen(
+                state = state,
+                snackbarHostState = snackbarHostState,
+                onLinkFolderClick = { linkFolderLauncher.launch(null) },
+                onUnlinkFolderClick = { viewModel.unlinkFolder(context) },
+                onRefreshClick = { viewModel.refreshLibrary(context) },
+                onOpenStandaloneJsonClick = {
+                    loadProjectLauncher.launch(arrayOf("application/json", "*/*"))
                 },
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                    containerColor = BookPalette.Background
-                )
+                onSearchQueryChange = viewModel::updateLibrarySearchQuery,
+                onSortOptionChange = viewModel::updateLibrarySortOption,
+                onToggleViewMode = { viewModel.toggleLibraryViewMode(context) },
+                onCreateBookConfirm = { title -> viewModel.createNewBook(context, title) },
+                onOpenBookClick = { item -> viewModel.openBookFromLibrary(context, item) },
+                onRenameBookConfirm = { item, newTitle ->
+                    viewModel.renameBookInLibrary(context, item, newTitle)
+                },
+                onDuplicateBookClick = { item -> viewModel.duplicateBookInLibrary(context, item) },
+                onDeleteBookConfirm = { item -> viewModel.deleteBookInLibrary(context, item) }
             )
         }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 900.dp),
-                contentPadding = PaddingValues(
-                    start = 14.dp,
-                    end = 14.dp,
-                    top = 8.dp,
-                    bottom = 32.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                item(key = "project_card", contentType = "project_card") {
-                    ProjectManagementCard(
-                        bookTitle = state.bookTitle,
-                        onBookTitleChange = viewModel::updateBookTitle,
-                        onLoadProjectClick = {
-                            loadProjectLauncher.launch(arrayOf("application/json", "*/*"))
-                        },
-                        onSaveProjectClick = {
-                            saveProjectLauncher.launch(viewModel.getSuggestedFileName("json"))
-                        }
-                    )
-                }
 
-                item(key = "cover_card", contentType = "cover_card") {
-                    CoverSectionCard(
-                        includeCover = state.includeCover,
-                        coverDataUri = state.coverDataUri,
-                        onIncludeCoverChange = viewModel::toggleIncludeCover,
-                        onPickCoverClick = {
-                            coverPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        }
+        AppWorkspace.BOOK_ORGANIZATION -> {
+            BookOrganizationScreen(
+                state = state,
+                snackbarHostState = snackbarHostState,
+                onBackToLibrary = { viewModel.navigateBackToLibrary(context) },
+                onRenameBookConfirm = { newTitle -> viewModel.renameActiveBook(context, newTitle) },
+                onSaveCopyClick = {
+                    saveProjectCopyLauncher.launch(viewModel.getSuggestedFileName("json"))
+                },
+                onDuplicateBookClick = { viewModel.duplicateActiveBook(context) },
+                onOpenExportDialog = { showExportPickerDialog = true },
+                onOpenToolsDialog = { showToolsDialog = true },
+                onToggleIncludeCover = { enabled -> viewModel.toggleIncludeCover(context, enabled) },
+                onPickCoverClick = {
+                    coverPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                     )
-                }
+                },
+                onRemoveCoverClick = { viewModel.removeCoverImage(context) },
+                onFontSizeChange = { pt -> viewModel.updateFontSize(context, pt) },
+                onAddChapterClick = { title ->
+                    viewModel.addChapterAtEnd(context, customTitle = title, openImmediately = false)
+                },
+                onOpenChapterClick = viewModel::openChapterEditor,
+                onRenameChapterConfirm = { id, title -> viewModel.renameChapter(context, id, title) },
+                onDuplicateChapterClick = { id -> viewModel.duplicateChapter(context, id) },
+                onAddChapterAfterClick = { id -> viewModel.addChapterAfter(context, id) },
+                onMoveChapterUpClick = { id -> viewModel.moveChapter(context, id, -1) },
+                onMoveChapterDownClick = { id -> viewModel.moveChapter(context, id, 1) },
+                onRequestDeleteChapter = viewModel::requestDeleteChapter
+            )
+        }
 
-                item(key = "font_card", contentType = "font_card") {
-                    FontConfigCard(
-                        fontSizePt = state.fontSizePt,
-                        estimatedPages = state.estimatedPages,
-                        onFontSizeChange = viewModel::updateFontSize
-                    )
-                }
+        AppWorkspace.CHAPTER_EDITOR -> {
+            val activeIdx = state.activeChapterId?.let { cid ->
+                state.chapters.indexOfFirst { it.id == cid }
+            }?.takeIf { it >= 0 }
 
-                item(key = "find_replace_card", contentType = "find_replace_card") {
-                    FindReplaceCard(
-                        findText = state.findText,
-                        replaceText = state.replaceText,
-                        matchCase = state.matchCase,
-                        onFindTextChange = viewModel::updateFindText,
-                        onReplaceTextChange = viewModel::updateReplaceText,
-                        onMatchCaseChange = viewModel::toggleMatchCase,
-                        onReplaceAllClick = viewModel::replaceAllInBook
-                    )
-                }
-
-                item(key = "prompts_card", contentType = "prompts_card") {
-                    PromptAutomationCard(
-                        promptMode = state.promptMode,
-                        onToggleDeletePrompts = viewModel::toggleDeletePrompts,
-                        onToggleReplacePrompts = viewModel::toggleReplacePrompts
-                    )
-                }
-
-                item(key = "chapters_header", contentType = "chapters_header") {
-                    AccentSectionCard(accentColor = BookPalette.AccentGreen) {
-                        Text(
-                            text = stringResource(R.string.section_chapters_title),
-                            style = MaterialTheme.typography.titleLarge
+            if (activeIdx == null) {
+                viewModel.closeChapterEditor(context)
+            } else {
+                val chapter = state.chapters[activeIdx]
+                ChapterEditorScreen(
+                    chapterIndex = activeIdx,
+                    chapter = chapter,
+                    fontSizePt = state.fontSizePt,
+                    saveStatus = state.saveStatus,
+                    toolbarVisible = state.editorToolbarVisible,
+                    canUndo = state.canUndo,
+                    canRedo = state.canRedo,
+                    snackbarHostState = snackbarHostState,
+                    onBackClick = { viewModel.closeChapterEditor(context) },
+                    onUndoClick = { viewModel.undoChapterEdit(context, chapter.id) },
+                    onRedoClick = { viewModel.redoChapterEdit(context, chapter.id) },
+                    onToggleToolbar = viewModel::toggleEditorToolbar,
+                    onTextChange = { tv -> viewModel.updateChapterText(context, chapter.id, tv) },
+                    onApplyTransform = { transform ->
+                        viewModel.applyChapterTransform(context, chapter.id, transform)
+                    },
+                    onInsertCursorImage = {
+                        pendingSingleImageChapterId = chapter.id
+                        singleImageLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(Color(0xFFF9FAFB), RoundedCornerShape(8.dp))
-                                    .border(1.dp, Color(0xFFD1D5DB), RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.label_batch_count),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = BookPalette.MutedText
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                CompactTextField(
-                                    value = state.batchCountText,
-                                    onValueChange = viewModel::updateBatchCount,
-                                    placeholder = "5",
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    modifier = Modifier
-                                        .width(64.dp)
-                                        .testTag("batch_count_input")
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                ActionChipButton(
-                                    text = stringResource(R.string.action_add_batch),
-                                    icon = Icons.Filled.Add,
-                                    containerColor = BookPalette.AccentGreenSoft,
-                                    contentColor = BookPalette.AccentGreenText,
-                                    onClick = viewModel::addMultipleChapters,
-                                    minHeightDp = 44,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("add_batch_button")
-                                )
-                            }
-
-                            ActionChipButton(
-                                text = stringResource(R.string.action_add_end),
-                                icon = Icons.Filled.Add,
-                                containerColor = BookPalette.AccentBlueSoft,
-                                contentColor = BookPalette.AccentBlueText,
-                                onClick = viewModel::addChapterAtEnd,
-                                minHeightDp = 46,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("add_chapter_end_button")
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(Color(0xFFEFF6FF), RoundedCornerShape(8.dp))
-                                .padding(12.dp)
-                        ) {
-                            Spacer(
-                                modifier = Modifier
-                                    .width(4.dp)
-                                    .height(72.dp)
-                                    .background(Color(0xFF60A5FA), RoundedCornerShape(2.dp))
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    text = stringResource(R.string.banner_chapter_tips_title),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = BookPalette.SlateText
-                                )
-                                Text(
-                                    text = "• ${stringResource(R.string.banner_chapter_tip_cursor)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = BookPalette.MutedText
-                                )
-                                Text(
-                                    text = "• ${stringResource(R.string.banner_chapter_tip_multi)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = BookPalette.MutedText
-                                )
-                            }
-                        }
-                    }
-                }
-
-                itemsIndexed(
-                    items = state.chapters,
-                    key = { _, item -> item.id },
-                    contentType = { _, _ -> "chapter_card" }
-                ) { index, chapter ->
-                    val chapterId = chapter.id
-                    val onTextChange = remember(chapterId) { { tv: androidx.compose.ui.text.input.TextFieldValue -> viewModel.updateChapterText(chapterId, tv) } }
-                    val onInsertCursor = remember(chapterId) {
-                        {
-                            pendingSingleImageChapterId = chapterId
-                            singleImageLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        }
-                    }
-                    val onLoadMulti = remember(chapterId) {
-                        {
-                            pendingMultiImageChapterId = chapterId
-                            multipleImagesLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        }
-                    }
-                    val onInsertTag = remember(chapterId) { { key: String -> viewModel.insertImageKeyTagAtCursor(chapterId, key) } }
-                    val onActivateEdit = remember(chapterId) { { activeEditingChapterId = chapterId } }
-                    val onFinishEdit = remember(chapterId) { { if (activeEditingChapterId == chapterId) activeEditingChapterId = null } }
-                    val onFullscreen = remember(chapterId) {
-                        {
-                            activeEditingChapterId = null
-                            viewModel.openFullscreen(chapterId)
-                        }
-                    }
-                    val onAddAfter = remember(chapterId) { { viewModel.addChapterAfter(chapterId) } }
-                    val onDelete = remember(chapterId) { { viewModel.requestDeleteChapter(chapterId) } }
-                    val onMarkA = remember(chapterId) { { viewModel.setMarker(chapterId, isMarkerA = true) } }
-                    val onMarkB = remember(chapterId) { { viewModel.setMarker(chapterId, isMarkerA = false) } }
-                    val onCopyAB = remember(chapterId) { { viewModel.copyBetweenMarkers(context, chapterId) } }
-
-                    ChapterCard(
-                        chapterIndex = index,
-                        chapter = chapter,
-                        isEditing = activeEditingChapterId == chapterId,
-                        onActivateEdit = onActivateEdit,
-                        onFinishEdit = onFinishEdit,
-                        onTextChange = onTextChange,
-                        onInsertCursorImage = onInsertCursor,
-                        onLoadMultipleImages = onLoadMulti,
-                        onInsertImageKeyTag = onInsertTag,
-                        onFullscreenClick = onFullscreen,
-                        onAddAfterClick = onAddAfter,
-                        onDeleteClick = onDelete,
-                        onMarkA = onMarkA,
-                        onMarkB = onMarkB,
-                        onCopyAB = onCopyAB
-                    )
-                }
-
-                item(key = "export_buttons", contentType = "export_buttons") {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        ExportActionButton(
-                            format = ExportFormat.PDF,
-                            color = BookPalette.ExportRed,
-                            isExporting = state.exportingFormat == ExportFormat.PDF,
-                            enabled = state.exportingFormat == null,
-                            onClick = { viewModel.exportBook(context, ExportFormat.PDF) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("export_pdf_button")
+                    },
+                    onLoadMultipleImages = {
+                        pendingMultiImageChapterId = chapter.id
+                        multipleImagesLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
-                        ExportActionButton(
-                            format = ExportFormat.DOCX,
-                            color = BookPalette.ExportBlue,
-                            isExporting = state.exportingFormat == ExportFormat.DOCX,
-                            enabled = state.exportingFormat == null,
-                            onClick = { viewModel.exportBook(context, ExportFormat.DOCX) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("export_docx_button")
-                        )
-                        ExportActionButton(
-                            format = ExportFormat.EPUB,
-                            color = BookPalette.ExportGreen,
-                            isExporting = state.exportingFormat == ExportFormat.EPUB,
-                            enabled = state.exportingFormat == null,
-                            onClick = { viewModel.exportBook(context, ExportFormat.EPUB) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("export_epub_button")
-                        )
-                    }
-                }
+                    },
+                    onInsertExistingImageKey = { key ->
+                        viewModel.insertImageKeyTagAtCursor(context, chapter.id, key)
+                    },
+                    onMarkA = { viewModel.setMarker(chapter.id, isMarkerA = true) },
+                    onMarkB = { viewModel.setMarker(chapter.id, isMarkerA = false) },
+                    onCopyAB = { viewModel.copyBetweenMarkers(context, chapter.id) },
+                    onOpenToolsDialog = { showToolsDialog = true }
+                )
             }
         }
     }
 
     if (state.pendingDeleteChapterId != null) {
-        AlertDialog(
-            onDismissRequest = viewModel::dismissDeleteChapter,
-            title = { Text(stringResource(R.string.dialog_delete_chapter_title)) },
-            text = { Text(stringResource(R.string.dialog_delete_chapter_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = viewModel::confirmDeleteChapter,
-                    modifier = Modifier.testTag("confirm_delete_chapter")
-                ) {
-                    Text(stringResource(R.string.action_delete), color = BookPalette.ExportRed)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = viewModel::dismissDeleteChapter) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.dialog_delete_chapter_title),
+            message = stringResource(R.string.dialog_delete_chapter_message),
+            onConfirm = { viewModel.confirmDeleteChapter(context) },
+            onDismiss = viewModel::dismissDeleteChapter
+        )
+    }
+
+    if (showToolsDialog) {
+        BookToolsDialog(
+            findText = state.findText,
+            replaceText = state.replaceText,
+            matchCase = state.matchCase,
+            batchCountText = state.batchCountText,
+            showBatchSection = state.workspace == AppWorkspace.BOOK_ORGANIZATION,
+            onFindTextChange = viewModel::updateFindText,
+            onReplaceTextChange = viewModel::updateReplaceText,
+            onMatchCaseChange = viewModel::toggleMatchCase,
+            onReplaceAllClick = { viewModel.replaceAllInBook(context) },
+            onBatchCountChange = viewModel::updateBatchCount,
+            onAddBatchClick = { viewModel.addMultipleChapters(context) },
+            onDismiss = { showToolsDialog = false }
+        )
+    }
+
+    if (showExportPickerDialog) {
+        ExportBookDialog(
+            exportingFormat = state.exportingFormat,
+            onSelectFormat = { format -> viewModel.exportBook(context, format) },
+            onDismiss = { showExportPickerDialog = false }
         )
     }
 
     val exportResult = state.lastExportResult
     if (exportResult != null) {
-        AlertDialog(
-            onDismissRequest = viewModel::dismissExportResult,
-            title = { Text(stringResource(R.string.export_ready_title)) },
-            text = {
-                Text("${exportResult.fileName} (${exportResult.format.label})")
+        ExportReadyDialog(
+            result = exportResult,
+            onSaveDevice = {
+                pendingSaveExportResult = exportResult
+                saveExportLauncher.launch(exportResult.fileName)
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        pendingSaveExportResult = exportResult
-                        saveExportLauncher.launch(exportResult.fileName)
-                    }
-                ) {
-                    Icon(Icons.Filled.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.action_save_device))
+            onShare = {
+                val authority = "${context.packageName}.fileprovider"
+                val contentUri = FileProvider.getUriForFile(context, authority, exportResult.file)
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = exportResult.mimeType
+                    putExtra(Intent.EXTRA_STREAM, contentUri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
+                context.startActivity(
+                    Intent.createChooser(shareIntent, exportResult.fileName)
+                )
+                viewModel.dismissExportResult()
             },
-            dismissButton = {
-                Row {
-                    TextButton(
-                        onClick = {
-                            val authority = "${context.packageName}.fileprovider"
-                            val contentUri = FileProvider.getUriForFile(context, authority, exportResult.file)
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = exportResult.mimeType
-                                putExtra(Intent.EXTRA_STREAM, contentUri)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(
-                                Intent.createChooser(shareIntent, exportResult.fileName)
-                            )
-                            viewModel.dismissExportResult()
-                        }
-                    ) {
-                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(stringResource(R.string.action_share_file))
-                    }
-                    TextButton(onClick = viewModel::dismissExportResult) {
-                        Text(stringResource(R.string.action_cancel))
-                    }
-                }
-            }
+            onDismiss = viewModel::dismissExportResult
         )
-    }
-}
-
-@Composable
-private fun ExportActionButton(
-    format: ExportFormat,
-    color: Color,
-    isExporting: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val icon = when (format) {
-        ExportFormat.PDF -> Icons.Filled.PictureAsPdf
-        ExportFormat.DOCX -> Icons.Filled.Description
-        ExportFormat.EPUB -> Icons.Filled.AutoStories
-    }
-
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        shape = CircleShape,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = color,
-            contentColor = Color.White,
-            disabledContainerColor = color.copy(alpha = 0.6f),
-            disabledContentColor = Color.White
-        ),
-        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
-        modifier = modifier.heightIn(min = 52.dp)
-    ) {
-        if (isExporting) {
-            CircularProgressIndicator(
-                color = Color.White,
-                strokeWidth = 2.dp,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(stringResource(R.string.msg_processing), fontWeight = FontWeight.Bold)
-        } else {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(format.label, fontWeight = FontWeight.Bold)
-        }
     }
 }
