@@ -56,6 +56,7 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -274,7 +275,17 @@ fun LibraryScreen(
                         onToggleViewMode = onToggleViewMode
                     )
 
-                    if (state.isLoadingLibrary) {
+                    if (state.isLoadingLibrary && state.libraryBooks.isNotEmpty()) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 2.dp),
+                            color = BookPalette.HeaderNavy,
+                            trackColor = BookPalette.TonalSurface
+                        )
+                    }
+
+                    if (state.isLoadingLibrary && state.libraryBooks.isEmpty()) {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()

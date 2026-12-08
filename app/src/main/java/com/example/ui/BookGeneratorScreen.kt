@@ -1,10 +1,8 @@
 package com.example.ui
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContract
@@ -32,23 +30,21 @@ import com.example.ui.screens.BookOrganizationScreen
 import com.example.ui.screens.ChapterEditorScreen
 import com.example.ui.screens.LibraryScreen
 
-private class PersistableOpenDocumentTreeContract : ActivityResultContract<Uri?, Uri?>() {
+private data class LinkedFolderPickResult(
+    val uri: Uri,
+    val grantedFlags: Int
+)
+
+private class OpenDocumentTreeWithFlagsContract : ActivityResultContract<Uri?, LinkedFolderPickResult?>() {
+    private val delegate = ActivityResultContracts.OpenDocumentTree()
+
     override fun createIntent(context: Context, input: Uri?): Intent {
-        return Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-            addFlags(
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
-            )
-            if (input != null) {
-                putExtra(DocumentsContract.EXTRA_INITIAL_URI, input)
-            }
-        }
+        return delegate.createIntent(context, input)
     }
 
-    override fun parseResult(resultCode: Int, intent: Intent?): Uri? {
-        return if (resultCode == Activity.RESULT_OK) intent?.data else null
+    override fun parseResult(resultCode: Int, intent: Intent?): LinkedFolderPickResult? {
+        val uri = delegate.parseResult(resultCode, intent) ?: return null
+        return LinkedFolderPickResult(uri = uri, grantedFlags = intent?.flags ?: 0)
     }
 }
 
@@ -86,10 +82,10 @@ fun BookGeneratorScreen(
     }
 
     val linkFolderLauncher = rememberLauncherForActivityResult(
-        contract = PersistableOpenDocumentTreeContract()
-    ) { treeUri ->
-        if (treeUri != null) {
-            viewModel.linkFolder(context, treeUri)
+        contract = OpenDocumentTreeWithFlagsContract()
+    ) { picked ->
+        if (picked != null) {
+            viewModel.linkFolder(context, picked.uri, picked.grantedFlags)
         }
     }
 

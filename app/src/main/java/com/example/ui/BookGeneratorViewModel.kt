@@ -112,6 +112,7 @@ class BookGeneratorViewModel : ViewModel() {
 
     private var repository: ProjectLibraryRepository? = null
     private var autoSaveJob: Job? = null
+    private var refreshLibraryJob: Job? = null
     private var libraryInitialized = false
 
     private val undoRedoManager = UndoRedoManager()
@@ -138,9 +139,39 @@ class BookGeneratorViewModel : ViewModel() {
     fun initializeLibrary(context: Context) {
         if (libraryInitialized) return
         libraryInitialized = true
-        val savedViewMode = repo(context).getSavedViewMode()
-        _uiState.update { it.copy(libraryViewMode = savedViewMode) }
-        refreshLibrary(context)
+        val appContext = context.applicationContext
+        val repositoryRef = repo(appContext)
+        val savedViewMode = repositoryRef.getSavedViewMode()
+        val hasSavedFolder = repositoryRef.getSavedFolderUri() != null
+        _uiState.update {
+            it.copy(
+                libraryViewMode = savedViewMode,
+                isFolderLinked = hasSavedFolder
+            )
+        }
+        refreshLibraryJob?.cancel()
+        refreshLibraryJob = viewModelScope.launch {
+            if (hasSavedFolder) {
+                val cached = repositoryRef.loadCachedLibrarySnapshot()
+                if (cached != null) {
+                    _uiState.update {
+                        it.copy(
+                            isFolderLinked = true,
+                            folderPermissionLost = false,
+                            linkedFolderName = cached.folderName,
+                            libraryBooks = cached.books,
+                            isLoadingLibrary = true
+                        )
+                    }
+                }
+            }
+            executeLibraryScan(
+                appContext = appContext,
+                userInitiated = false,
+                justLinkedFolder = false,
+                previousUris = emptySet()
+            )
+        }
     }
 
     fun refreshLibrary(
@@ -148,81 +179,124 @@ class BookGeneratorViewModel : ViewModel() {
         userInitiated: Boolean = false,
         justLinkedFolder: Boolean = false
     ) {
+        val appContext = context.applicationContext
         val previousUris = if (userInitiated) {
             _uiState.value.libraryBooks.mapTo(HashSet()) { it.documentUriString }
         } else {
             emptySet()
         }
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingLibrary = true) }
-            when (val result = repo(context).loadLibrary()) {
-                LibraryLoadResult.NotLinked -> {
-                    _uiState.update {
-                        it.copy(
-                            isFolderLinked = false,
-                            folderPermissionLost = false,
-                            linkedFolderName = null,
-                            libraryBooks = emptyList(),
-                            isLoadingLibrary = false
-                        )
-                    }
+        refreshLibraryJob?.cancel()
+        refreshLibraryJob = viewModelScope.launch {
+            executeLibraryScan(
+                appContext = appContext,
+                userInitiated = userInitiated,
+                justLinkedFolder = justLinkedFolder,
+                previousUris = previousUris
+            )
+        }
+    }
+
+    private suspend fun executeLibraryScan(
+        appContext: Context,
+        userInitiated: Boolean,
+        justLinkedFolder: Boolean,
+        previousUris: Set<String>
+    ) {
+        _uiState.update { it.copy(isLoadingLibrary = true) }
+        when (val result = repo(appContext).loadLibrary()) {
+            LibraryLoadResult.NotLinked -> {
+                _uiState.update {
+                    it.copy(
+                        isFolderLinked = false,
+                        folderPermissionLost = false,
+                        linkedFolderName = null,
+                        libraryBooks = emptyList(),
+                        isLoadingLibrary = false
+                    )
                 }
-                is LibraryLoadResult.PermissionLost -> {
-                    _uiState.update {
-                        it.copy(
-                            isFolderLinked = false,
-                            folderPermissionLost = true,
-                            linkedFolderName = result.folderName,
-                            libraryBooks = emptyList(),
-                            isLoadingLibrary = false
-                        )
-                    }
+            }
+            is LibraryLoadResult.PermissionLost -> {
+                _uiState.update {
+                    it.copy(
+                        isFolderLinked = false,
+                        folderPermissionLost = true,
+                        linkedFolderName = result.folderName,
+                        libraryBooks = emptyList(),
+                        isLoadingLibrary = false
+                    )
                 }
-                is LibraryLoadResult.Ready -> {
-                    val feedback = when {
-                        justLinkedFolder -> if (result.books.isEmpty()) {
-                            "Carpeta vinculada. No se encontraron archivos .json todavía."
+            }
+            is LibraryLoadResult.TransientError -> {
+                _uiState.update {
+                    it.copy(
+                        isFolderLinked = true,
+                        folderPermissionLost = false,
+                        linkedFolderName = it.linkedFolderName ?: result.folderName,
+                        isLoadingLibrary = false,
+                        snackbarMessage = if (userInitiated) {
+                            "No se pudo leer la carpeta temporalmente. Intenta actualizar de nuevo."
                         } else {
-                            "Carpeta vinculada: ${result.books.size} libro(s) JSON encontrados."
+                            it.snackbarMessage
                         }
-                        userInitiated -> {
-                            val addedCount = result.books.count { it.documentUriString !in previousUris }
-                            when {
-                                result.books.isEmpty() ->
-                                    "Carpeta escaneada: no se encontraron archivos .json."
-                                addedCount > 0 ->
-                                    "Se incorporaron $addedCount libro(s) JSON nuevo(s). Total: ${result.books.size}."
-                                else ->
-                                    "Biblioteca actualizada: ${result.books.size} libro(s) JSON al día."
-                            }
+                    )
+                }
+            }
+            is LibraryLoadResult.Ready -> {
+                val feedback = when {
+                    justLinkedFolder -> if (result.books.isEmpty()) {
+                        "Carpeta vinculada. No se encontraron archivos .json todavía."
+                    } else {
+                        "Carpeta vinculada: ${result.books.size} libro(s) JSON encontrados."
+                    }
+                    userInitiated -> {
+                        val addedCount = result.books.count { it.documentUriString !in previousUris }
+                        when {
+                            result.books.isEmpty() ->
+                                "Carpeta escaneada: no se encontraron archivos .json."
+                            addedCount > 0 ->
+                                "Se incorporaron $addedCount libro(s) JSON nuevo(s). Total: ${result.books.size}."
+                            else ->
+                                "Biblioteca actualizada: ${result.books.size} libro(s) JSON al día."
                         }
-                        else -> null
                     }
-                    _uiState.update {
-                        it.copy(
-                            isFolderLinked = true,
-                            folderPermissionLost = false,
-                            linkedFolderName = result.folderName,
-                            libraryBooks = result.books,
-                            isLoadingLibrary = false,
-                            snackbarMessage = feedback ?: it.snackbarMessage
-                        )
-                    }
+                    else -> null
+                }
+                _uiState.update {
+                    it.copy(
+                        isFolderLinked = true,
+                        folderPermissionLost = false,
+                        linkedFolderName = result.folderName,
+                        libraryBooks = result.books,
+                        isLoadingLibrary = false,
+                        snackbarMessage = feedback ?: it.snackbarMessage
+                    )
                 }
             }
         }
     }
 
-    fun linkFolder(context: Context, treeUri: Uri) {
-        val ok = repo(context).linkFolder(treeUri)
+    fun linkFolder(context: Context, treeUri: Uri, grantedFlags: Int = 0) {
+        val appContext = context.applicationContext
+        val ok = repo(appContext).linkFolder(treeUri, grantedFlags)
         if (ok) {
-            refreshLibrary(context, userInitiated = false, justLinkedFolder = true)
+            val fallbackName = treeUri.lastPathSegment?.substringAfterLast(':')?.ifBlank { null }
+            _uiState.update {
+                it.copy(
+                    isFolderLinked = true,
+                    folderPermissionLost = false,
+                    linkedFolderName = fallbackName ?: "Carpeta vinculada",
+                    libraryBooks = emptyList(),
+                    isLoadingLibrary = true
+                )
+            }
+            refreshLibrary(appContext, userInitiated = false, justLinkedFolder = true)
         } else {
             _uiState.update { it.copy(snackbarMessage = "No se pudo obtener permiso permanente de la carpeta.") }
         }
     }
 
     fun unlinkFolder(context: Context) {
+        refreshLibraryJob?.cancel()
         repo(context).unlinkFolder()
         _uiState.update {
             it.copy(
@@ -230,6 +304,7 @@ class BookGeneratorViewModel : ViewModel() {
                 folderPermissionLost = false,
                 linkedFolderName = null,
                 libraryBooks = emptyList(),
+                isLoadingLibrary = false,
                 snackbarMessage = "Carpeta desvinculada. Tus archivos siguen intactos."
             )
         }

@@ -12,14 +12,30 @@ import com.example.model.ChapterState
 import com.example.model.LibraryViewMode
 import com.example.util.ImageUtils
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 
 sealed interface LibraryLoadResult {
     data object NotLinked : LibraryLoadResult
     data class PermissionLost(val folderName: String?) : LibraryLoadResult
+    data class TransientError(val folderName: String?) : LibraryLoadResult
     data class Ready(val folderName: String, val books: List<BookLibraryItem>) : LibraryLoadResult
+}
+
+data class CachedLibrarySnapshot(
+    val folderUriString: String,
+    val folderName: String,
+    val books: List<BookLibraryItem>
+)
+
+private enum class ScanOutcome {
+    OK,
+    PERMISSION_DENIED,
+    TRANSIENT_ERROR
 }
 
 class ProjectLibraryRepository(context: Context) {
@@ -38,38 +54,158 @@ class ProjectLibraryRepository(context: Context) {
     }
 
     fun getSavedFolderUri(): Uri? {
-        val raw = prefs.getString(KEY_TREE_URI, null)?.takeIf { it.isNotBlank() } ?: return null
-        return runCatching { Uri.parse(raw) }.getOrNull()
+        val raw = prefs.getString(KEY_TREE_URI, null)?.takeIf { it.isNotBlank() }
+        if (raw != null) {
+            val parsed = runCatching { Uri.parse(raw) }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        val persistedTree = runCatching {
+            appContext.contentResolver.persistedUriPermissions
+                .lastOrNull { it.isReadPermission && DocumentsContract.isTreeUri(it.uri) }
+                ?.uri
+        }.getOrNull()
+        if (persistedTree != null) {
+            prefs.edit().putString(KEY_TREE_URI, persistedTree.toString()).commit()
+        }
+        return persistedTree
     }
 
-    fun linkFolder(treeUri: Uri): Boolean {
+    fun linkFolder(treeUri: Uri, grantedFlags: Int = 0): Boolean {
         val rwFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        val preferredFlags = (grantedFlags and rwFlags).let { if (it != 0) it else rwFlags }
+
+        var persisted = false
         try {
-            appContext.contentResolver.takePersistableUriPermission(treeUri, rwFlags)
-        } catch (_: SecurityException) {
+            appContext.contentResolver.takePersistableUriPermission(treeUri, preferredFlags)
+            persisted = true
+        } catch (_: Throwable) {
+        }
+        if (!persisted && preferredFlags != Intent.FLAG_GRANT_READ_URI_PERMISSION) {
             try {
                 appContext.contentResolver.takePersistableUriPermission(
                     treeUri,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
-            } catch (_: SecurityException) {
+                persisted = true
+            } catch (_: Throwable) {
             }
-        } catch (_: Exception) {
         }
+
+        // Release stale tree grants for other folders so we never hit Android's persisted URI limit
+        try {
+            val targetStr = treeUri.toString()
+            for (perm in appContext.contentResolver.persistedUriPermissions) {
+                if (DocumentsContract.isTreeUri(perm.uri) && perm.uri.toString() != targetStr) {
+                    try {
+                        appContext.contentResolver.releasePersistableUriPermission(perm.uri, rwFlags)
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+
+        val previousUri = prefs.getString(KEY_TREE_URI, null)
         prefs.edit().putString(KEY_TREE_URI, treeUri.toString()).commit()
+        if (previousUri != treeUri.toString()) {
+            clearLibraryCache()
+        }
         return true
     }
 
     fun unlinkFolder() {
+        val rwFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         val existing = getSavedFolderUri()
         if (existing != null) {
             try {
-                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                appContext.contentResolver.releasePersistableUriPermission(existing, flags)
+                appContext.contentResolver.releasePersistableUriPermission(existing, rwFlags)
             } catch (_: Exception) {
             }
         }
+        try {
+            for (perm in appContext.contentResolver.persistedUriPermissions) {
+                if (DocumentsContract.isTreeUri(perm.uri)) {
+                    try {
+                        appContext.contentResolver.releasePersistableUriPermission(perm.uri, rwFlags)
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
         prefs.edit().remove(KEY_TREE_URI).commit()
+        clearLibraryCache()
+    }
+
+    suspend fun loadCachedLibrarySnapshot(): CachedLibrarySnapshot? = withContext(Dispatchers.IO) {
+        val savedUri = getSavedFolderUri()?.toString() ?: return@withContext null
+        val cacheFile = File(appContext.filesDir, LIBRARY_CACHE_FILE_NAME)
+        if (!cacheFile.exists()) return@withContext null
+        try {
+            val root = JSONObject(cacheFile.readText(Charsets.UTF_8))
+            val cachedUri = root.optString("folderUri", "")
+            if (cachedUri != savedUri) return@withContext null
+            val folderName = root.optString("folderName", "Carpeta vinculada").ifBlank { "Carpeta vinculada" }
+            val arr = root.optJSONArray("books") ?: JSONArray()
+            val items = ArrayList<BookLibraryItem>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val docUri = obj.optString("uri", "").takeIf { it.isNotBlank() } ?: continue
+                val fileName = obj.optString("fileName", "").takeIf { it.isNotBlank() } ?: continue
+                val displayTitle = obj.optString("displayTitle", fileName).ifBlank { fileName }
+                items.add(
+                    BookLibraryItem(
+                        documentUriString = docUri,
+                        fileName = fileName,
+                        displayTitle = displayTitle,
+                        chapterCount = obj.optInt("chapterCount", 0),
+                        lastModifiedMillis = obj.optLong("lastModifiedMillis", 0L),
+                        fontSizePt = obj.optInt("fontSizePt", 12)
+                    )
+                )
+            }
+            CachedLibrarySnapshot(folderUriString = savedUri, folderName = folderName, books = items)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun saveLibraryCache(folderUriString: String, folderName: String, books: List<BookLibraryItem>) {
+        try {
+            val arr = JSONArray()
+            for (book in books) {
+                arr.put(
+                    JSONObject().apply {
+                        put("uri", book.documentUriString)
+                        put("fileName", book.fileName)
+                        put("displayTitle", book.displayTitle)
+                        put("chapterCount", book.chapterCount)
+                        put("lastModifiedMillis", book.lastModifiedMillis)
+                        put("fontSizePt", book.fontSizePt)
+                    }
+                )
+            }
+            val root = JSONObject().apply {
+                put("folderUri", folderUriString)
+                put("folderName", folderName)
+                put("books", arr)
+            }
+            val target = File(appContext.filesDir, LIBRARY_CACHE_FILE_NAME)
+            val tmp = File(appContext.filesDir, "$LIBRARY_CACHE_FILE_NAME.tmp")
+            tmp.writeText(root.toString(), Charsets.UTF_8)
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun clearLibraryCache() {
+        try {
+            File(appContext.filesDir, LIBRARY_CACHE_FILE_NAME).delete()
+        } catch (_: Throwable) {
+        }
     }
 
     suspend fun loadLibrary(): LibraryLoadResult = withContext(Dispatchers.IO) {
@@ -78,22 +214,38 @@ class ProjectLibraryRepository(context: Context) {
 
         val rootDocId = try {
             DocumentsContract.getTreeDocumentId(treeUri)
-        } catch (_: Exception) {
+        } catch (_: SecurityException) {
             return@withContext LibraryLoadResult.PermissionLost(fallbackName)
+        } catch (_: Exception) {
+            return@withContext LibraryLoadResult.TransientError(fallbackName)
         }
 
         val folderName = queryFolderDisplayName(treeUri, rootDocId) ?: fallbackName ?: "Carpeta vinculada"
         val books = ArrayList<BookLibraryItem>()
         val subfolderIds = ArrayList<String>()
 
-        val directSuccess = scanDirectory(
+        var outcome = scanDirectory(
             treeUri = treeUri,
             parentDocId = rootDocId,
             outBooks = books,
             outSubfolderIds = subfolderIds
         )
-        if (!directSuccess) {
-            return@withContext LibraryLoadResult.PermissionLost(folderName)
+        if (outcome == ScanOutcome.TRANSIENT_ERROR) {
+            delay(150L)
+            books.clear()
+            subfolderIds.clear()
+            outcome = scanDirectory(
+                treeUri = treeUri,
+                parentDocId = rootDocId,
+                outBooks = books,
+                outSubfolderIds = subfolderIds
+            )
+        }
+
+        when (outcome) {
+            ScanOutcome.PERMISSION_DENIED -> return@withContext LibraryLoadResult.PermissionLost(folderName)
+            ScanOutcome.TRANSIENT_ERROR -> return@withContext LibraryLoadResult.TransientError(folderName)
+            ScanOutcome.OK -> Unit
         }
 
         if (books.isEmpty() && subfolderIds.isNotEmpty()) {
@@ -108,6 +260,7 @@ class ProjectLibraryRepository(context: Context) {
             }
         }
 
+        saveLibraryCache(treeUri.toString(), folderName, books)
         LibraryLoadResult.Ready(folderName, books)
     }
 
@@ -116,11 +269,11 @@ class ProjectLibraryRepository(context: Context) {
         parentDocId: String,
         outBooks: MutableList<BookLibraryItem>,
         outSubfolderIds: MutableList<String>
-    ): Boolean {
+    ): ScanOutcome {
         val childrenUri = try {
             DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
         } catch (_: Exception) {
-            return false
+            return ScanOutcome.TRANSIENT_ERROR
         }
 
         val projection = arrayOf(
@@ -132,7 +285,7 @@ class ProjectLibraryRepository(context: Context) {
 
         return try {
             val cursor = appContext.contentResolver.query(childrenUri, projection, null, null, null)
-                ?: return false
+                ?: return ScanOutcome.TRANSIENT_ERROR
             cursor.use { c ->
                 val idIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
                 val nameIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
@@ -182,11 +335,11 @@ class ProjectLibraryRepository(context: Context) {
                     }
                 }
             }
-            true
+            ScanOutcome.OK
         } catch (_: SecurityException) {
-            false
+            ScanOutcome.PERMISSION_DENIED
         } catch (_: Exception) {
-            false
+            ScanOutcome.TRANSIENT_ERROR
         }
     }
 
@@ -424,5 +577,6 @@ class ProjectLibraryRepository(context: Context) {
         private const val KEY_TREE_URI = "linked_folder_tree_uri"
         private const val KEY_VIEW_MODE = "library_view_mode_v2"
         private const val DRAFT_FILE_NAME = "active_draft_backup.json"
+        private const val LIBRARY_CACHE_FILE_NAME = "linked_library_cache.json"
     }
 }
