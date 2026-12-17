@@ -445,10 +445,20 @@ class BookGeneratorViewModel : ViewModel() {
     private suspend fun openLoadedBook(loaded: LoadedProject, bookUriString: String?) {
         undoRedoManager.clearAll()
         _activeEditorState.value = null
-        val (pages, lengthsMap) = withContext(Dispatchers.Default) {
+        val (enrichedChapters, pages, lengthsMap) = withContext(Dispatchers.Default) {
             val lengths = HashMap<String, Int>(loaded.chapters.size)
-            for (ch in loaded.chapters) {
-                lengths[ch.id] = BookTextProcessor.trimmedLengthFast(ch.textValue.text)
+            val enriched = loaded.chapters.map { ch ->
+                val text = ch.textValue.text
+                val trimmed = BookTextProcessor.trimmedLengthFast(text)
+                lengths[ch.id] = trimmed
+                val words = if (trimmed == 0) 0 else BookTextProcessor.countWordsFast(text)
+                val cachedHeading = ch.customTitle.ifBlank {
+                    BookTextProcessor.extractFirstHeadingTitle(text, "")
+                }
+                ch.copy(
+                    cachedWordCount = words,
+                    cachedResolvedTitle = cachedHeading
+                )
             }
             val est = BookTextProcessor.calculateEstimatedPagesFromTrimmedLengths(
                 trimmedLengths = lengths.values,
@@ -456,7 +466,7 @@ class BookGeneratorViewModel : ViewModel() {
                 includeCover = loaded.includeCover,
                 coverDataUri = loaded.coverDataUri
             )
-            est to lengths
+            Triple(enriched, est, lengths)
         }
         chapterTrimmedLengths.clear()
         chapterTrimmedLengths.putAll(lengthsMap)
@@ -469,7 +479,7 @@ class BookGeneratorViewModel : ViewModel() {
                 workspace = AppWorkspace.BOOK_ORGANIZATION,
                 currentBookUriString = bookUriString,
                 bookTitle = loaded.title ?: "Sin título",
-                chapters = loaded.chapters,
+                chapters = enrichedChapters,
                 fontSizePt = loaded.fontSizePt,
                 includeCover = loaded.includeCover,
                 coverDataUri = loaded.coverDataUri,
@@ -491,13 +501,25 @@ class BookGeneratorViewModel : ViewModel() {
         val current = _uiState.value
         val appContext = context.applicationContext
         viewModelScope.launch {
-            if (current.currentBookUriString != null) {
-                persistBookImmediate(appContext)
-            }
+            persistBookImmediate(appContext)
+            undoRedoManager.clearAll()
+            chapterTrimmedLengths.clear()
+            ImageUtils.clearPreviewCache()
+            dirtyRevision = 0L
+            lastSavedRevision = -1L
+            lastSavedUriString = null
             _uiState.update {
                 it.copy(
                     workspace = AppWorkspace.LIBRARY,
-                    activeChapterId = null
+                    activeChapterId = null,
+                    currentBookUriString = null,
+                    bookTitle = "",
+                    chapters = listOf(ChapterState()),
+                    includeCover = false,
+                    coverDataUri = null,
+                    estimatedPages = 1,
+                    canUndo = false,
+                    canRedo = false
                 )
             }
             if (current.isFolderLinked) {
@@ -565,13 +587,18 @@ class BookGeneratorViewModel : ViewModel() {
         val appContext = context.applicationContext
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                ImageUtils.uriToDataUri(appContext, uri, maxDimension = 1280)
+                ImageUtils.uriToDataUri(appContext, uri, maxDimension = 960)
             }
             if (result != null) {
                 _uiState.update { state ->
                     val dataUri = result.second
                     val pages = recalculatePagesFromCache(state, includeCover = true, coverDataUri = dataUri)
-                    state.copy(includeCover = true, coverDataUri = dataUri, estimatedPages = pages)
+                    state.copy(
+                        includeCover = true,
+                        coverDataUri = dataUri,
+                        estimatedPages = pages,
+                        snackbarMessage = "Portada cargada correctamente."
+                    )
                 }
                 scheduleAutoSave(appContext)
             } else {
@@ -638,7 +665,15 @@ class BookGeneratorViewModel : ViewModel() {
                             newText = updated.textValue.text,
                             currentCustomTitle = updated.customTitle
                         )
-                        updated.copy(customTitle = resolvedTitle)
+                        val words = BookTextProcessor.countWordsFast(updated.textValue.text)
+                        val cachedHeading = resolvedTitle.ifBlank {
+                            BookTextProcessor.extractFirstHeadingTitle(updated.textValue.text, "")
+                        }
+                        updated.copy(
+                            customTitle = resolvedTitle,
+                            cachedWordCount = words,
+                            cachedResolvedTitle = cachedHeading
+                        )
                     } else {
                         updated
                     }
@@ -764,7 +799,14 @@ class BookGeneratorViewModel : ViewModel() {
         _uiState.update { state ->
             state.copy(
                 chapters = state.chapters.map { ch ->
-                    if (ch.id == chapterId) ch.copy(customTitle = clean) else ch
+                    if (ch.id == chapterId) {
+                        val cachedHeading = clean.ifBlank {
+                            BookTextProcessor.extractFirstHeadingTitle(ch.textValue.text, "")
+                        }
+                        ch.copy(customTitle = clean, cachedResolvedTitle = cachedHeading)
+                    } else {
+                        ch
+                    }
                 }
             )
         }
@@ -1614,14 +1656,22 @@ class BookGeneratorViewModel : ViewModel() {
             return
         }
 
-        chapterTrimmedLengths[editor.chapterId] = BookTextProcessor.trimmedLengthFast(editor.textValue.text)
+        val text = editor.textValue.text
+        val trimmed = BookTextProcessor.trimmedLengthFast(text)
+        chapterTrimmedLengths[editor.chapterId] = trimmed
+        val words = if (trimmed == 0) 0 else BookTextProcessor.countWordsFast(text)
+        val cachedHeading = editor.customTitle.ifBlank {
+            BookTextProcessor.extractFirstHeadingTitle(text, "")
+        }
         val mutable = state.chapters.toMutableList()
         mutable[idx] = currentCh.copy(
             customTitle = editor.customTitle,
             textValue = editor.textValue,
             images = editor.images,
             markerA = editor.markerA,
-            markerB = editor.markerB
+            markerB = editor.markerB,
+            cachedWordCount = words,
+            cachedResolvedTitle = cachedHeading
         )
         val pages = recalculatePagesFromCache(state)
         _uiState.update {

@@ -1,14 +1,18 @@
 package com.example.util
 
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.util.LruCache
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
@@ -26,10 +30,23 @@ data class DecodedImage(
 
 object ImageUtils {
 
-    // Bounded 12 MB thumbnail cache safe for 4 GB low-end devices
-    private val previewCache = object : LruCache<String, ImageBitmap>(12 * 1024 * 1024) {
+    // Bounded 4 MB thumbnail cache optimized for 4 GB low-end Android devices
+    private val previewCache = object : LruCache<String, ImageBitmap>(4 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ImageBitmap): Int {
             return (value.width * value.height * 4).coerceAtLeast(1024)
+        }
+    }
+
+    fun clearPreviewCache() {
+        previewCache.evictAll()
+    }
+
+    fun trimPreviewCache(level: Int) {
+        when {
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> previewCache.evictAll()
+            level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {
+                previewCache.trimToSize(previewCache.maxSize() / 2)
+            }
         }
     }
 
@@ -91,41 +108,86 @@ object ImageUtils {
         }
     }
 
-    fun uriToDataUri(context: Context, uri: Uri, maxDimension: Int = 1280): Pair<String, String>? {
+    fun uriToDataUri(context: Context, uri: Uri, maxDimension: Int = 1080): Pair<String, String>? {
         val displayName = queryDisplayName(context, uri) ?: "imagen_${System.currentTimeMillis()}.jpg"
-        val mime = context.contentResolver.getType(uri)?.lowercase() ?: "image/jpeg"
+        val rawMime = context.contentResolver.getType(uri)?.lowercase() ?: ""
+        val decodedBitmap = decodeBoundedBitmapFromUri(context, uri, maxDimension, rawMime) ?: return null
 
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, bounds)
-        } ?: return null
-
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-
-        val sampleSize = calculateSampleSize(bounds.outWidth, bounds.outHeight, maxDimension)
-        val decodeOpts = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-            inPreferredConfig = if (mime == "image/png") Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
+        val scaled = scaleBitmapIfNeeded(decodedBitmap, maxDimension)
+        if (scaled !== decodedBitmap) {
+            decodedBitmap.recycle()
         }
-        val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOpts)
-        } ?: return null
 
-        val scaled = scaleBitmapIfNeeded(decoded, maxDimension)
-        val baos = ByteArrayOutputStream()
+        val baos = ByteArrayOutputStream(32 * 1024)
+        val keepPng = rawMime == "image/png" && scaled.hasAlpha()
         val finalMime: String
-        if (mime == "image/png") {
+        if (keepPng) {
             scaled.compress(Bitmap.CompressFormat.PNG, 100, baos)
             finalMime = "image/png"
         } else {
-            scaled.compress(Bitmap.CompressFormat.JPEG, 86, baos)
+            scaled.compress(Bitmap.CompressFormat.JPEG, 82, baos)
             finalMime = "image/jpeg"
         }
-        if (scaled !== decoded) decoded.recycle()
         scaled.recycle()
 
         val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
         return displayName to "data:$finalMime;base64,$b64"
+    }
+
+    private fun decodeBoundedBitmapFromUri(
+        context: Context,
+        uri: Uri,
+        maxDimension: Int,
+        mimeHint: String
+    ): Bitmap? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val viaImageDecoder = try {
+                val source = ImageDecoder.createSource(context.contentResolver, uri)
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val w = info.size.width
+                    val h = info.size.height
+                    val largest = max(w, h)
+                    if (largest > maxDimension && w > 0 && h > 0) {
+                        val ratio = maxDimension.toFloat() / largest.toFloat()
+                        val targetW = (w * ratio).roundToInt().coerceAtLeast(1)
+                        val targetH = (h * ratio).roundToInt().coerceAtLeast(1)
+                        decoder.setTargetSize(targetW, targetH)
+                    }
+                }
+            } catch (_: Throwable) {
+                null
+            }
+            if (viaImageDecoder != null) return viaImageDecoder
+        }
+
+        // Legacy fallback (API 26–27 or exotic providers): open bounds separately without ?: return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        val openedBounds = try {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+                true
+            } ?: false
+        } catch (_: Throwable) {
+            false
+        }
+        if (!openedBounds || bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            return null
+        }
+
+        val sampleSize = calculateSampleSize(bounds.outWidth, bounds.outHeight, maxDimension)
+        val outMime = bounds.outMimeType?.lowercase() ?: mimeHint
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = if (outMime == "image/png") Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
+        }
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            }
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     fun decodeDataUri(dataUri: String): DecodedImage? {
@@ -212,15 +274,17 @@ object ImageUtils {
 
 @Composable
 fun rememberDataUriImageBitmap(dataUri: String?, maxSizePx: Int): ImageBitmap? {
-    val cached = if (dataUri != null) ImageUtils.getCachedPreview(dataUri, maxSizePx) else null
+    val cached = remember(dataUri, maxSizePx) {
+        if (dataUri != null) ImageUtils.getCachedPreview(dataUri, maxSizePx) else null
+    }
     val state = produceState<ImageBitmap?>(initialValue = cached, key1 = dataUri, key2 = maxSizePx) {
         if (dataUri == null) {
             value = null
-        } else if (value == null) {
-            value = withContext(Dispatchers.IO) {
+        } else {
+            value = cached ?: withContext(Dispatchers.IO) {
                 ImageUtils.loadDownsampledPreview(dataUri, maxSizePx)
             }
         }
     }
-    return state.value
+    return cached ?: state.value
 }

@@ -13,6 +13,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -57,11 +58,11 @@ fun BookGeneratorScreen(
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var pendingSingleImageChapterId by remember { mutableStateOf<String?>(null) }
-    var pendingMultiImageChapterId by remember { mutableStateOf<String?>(null) }
+    var pendingSingleImageChapterId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingMultiImageChapterId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingSaveExportResult by remember { mutableStateOf<ExportResult?>(null) }
-    var showExportPickerDialog by remember { mutableStateOf(false) }
-    var showToolsDialog by remember { mutableStateOf(false) }
+    var showExportPickerDialog by rememberSaveable { mutableStateOf(false) }
+    var showToolsDialog by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.initializeLibrary(context)

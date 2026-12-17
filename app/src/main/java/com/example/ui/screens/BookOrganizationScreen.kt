@@ -363,11 +363,7 @@ private fun CompactCoverCard(
     onPickCoverClick: () -> Unit,
     onRemoveCoverClick: () -> Unit
 ) {
-    val coverBitmap = if (coverDataUri != null) {
-        rememberDataUriImageBitmap(dataUri = coverDataUri, maxSizePx = 280)
-    } else {
-        null
-    }
+    val coverBitmap = rememberDataUriImageBitmap(dataUri = coverDataUri, maxSizePx = 280)
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -552,17 +548,30 @@ private fun CompactChapterRow(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
-    val rawText = chapter.textValue.text
-    val displayTitle = remember(chapter.customTitle, rawText, index) {
+    val displayTitle = remember(chapter.id, chapter.customTitle, chapter.cachedResolvedTitle, index) {
         chapter.customTitle.ifBlank {
-            BookTextProcessor.extractFirstHeadingTitle(rawText, "Capítulo ${index + 1}")
+            val cached = chapter.cachedResolvedTitle
+            when {
+                cached == null -> BookTextProcessor.extractFirstHeadingTitle(
+                    chapter.textValue.text,
+                    "Capítulo ${index + 1}"
+                )
+                cached.isEmpty() -> "Capítulo ${index + 1}"
+                else -> cached
+            }
         }
     }
-    val metaLine = remember(rawText, chapter.images.size) {
-        if (BookTextProcessor.trimmedLengthFast(rawText) == 0) {
+    val metaLine = remember(chapter.id, chapter.cachedWordCount, chapter.textValue.text.length, chapter.images.size) {
+        val words = if (chapter.cachedWordCount >= 0) {
+            chapter.cachedWordCount
+        } else if (BookTextProcessor.trimmedLengthFast(chapter.textValue.text) == 0) {
+            0
+        } else {
+            BookTextProcessor.countWordsFast(chapter.textValue.text)
+        }
+        if (words == 0) {
             ""
         } else {
-            val words = BookTextProcessor.countWordsFast(rawText)
             val imgCount = chapter.uniqueImageCount
             val wordsPart = if (words == 1) "1 palabra" else "$words palabras"
             if (imgCount > 0) "$wordsPart · $imgCount img" else wordsPart

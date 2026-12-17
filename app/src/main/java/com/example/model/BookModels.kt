@@ -62,7 +62,9 @@ data class ChapterState(
     val textValue: TextFieldValue = TextFieldValue(""),
     val images: Map<String, String> = emptyMap(),
     val markerA: Int? = null,
-    val markerB: Int? = null
+    val markerB: Int? = null,
+    val cachedWordCount: Int = -1,
+    val cachedResolvedTitle: String? = null
 ) {
     /**
      * Counts unique images using an O(1) structural signature instead of hashing full

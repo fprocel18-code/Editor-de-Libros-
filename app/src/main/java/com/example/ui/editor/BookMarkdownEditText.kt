@@ -97,7 +97,12 @@ class BookMarkdownEditText(context: Context) : EditText(context) {
     var onViewportScrollMoved: (() -> Unit)? = null
 
     private var lastSyncedText: String = ""
+    private var textRevision: Long = 0L
     private var inTextChange = false
+
+    fun currentSyncedText(): String = lastSyncedText
+
+    fun currentTextRevision(): Long = textRevision
 
     private val watcher = object : TextWatcher {
         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -110,6 +115,7 @@ class BookMarkdownEditText(context: Context) : EditText(context) {
             try {
                 val newText = s.toString()
                 lastSyncedText = newText
+                textRevision++
                 val selStart = selectionStart.coerceIn(0, newText.length)
                 val selEnd = selectionEnd.coerceIn(0, newText.length)
                 onTextAndSelectionChanged?.invoke(
@@ -162,13 +168,15 @@ class BookMarkdownEditText(context: Context) : EditText(context) {
             hint = hintText
         }
         val editable = text
-        val currentText = editable?.toString() ?: ""
         val incomingText = value.text
+        val sameText = incomingText === lastSyncedText ||
+            (editable != null && editable.length == incomingText.length && incomingText == lastSyncedText)
 
-        if (currentText != incomingText) {
+        if (!sameText || (editable == null && incomingText.isNotEmpty())) {
             suppressCallbacks = true
             try {
                 lastSyncedText = incomingText
+                textRevision++
                 if (editable != null) {
                     editable.replace(0, editable.length, incomingText)
                 } else {
@@ -181,8 +189,9 @@ class BookMarkdownEditText(context: Context) : EditText(context) {
                 suppressCallbacks = false
             }
         } else {
-            val targetStart = value.selection.start.coerceIn(0, currentText.length)
-            val targetEnd = value.selection.end.coerceIn(0, currentText.length)
+            val len = editable?.length ?: lastSyncedText.length
+            val targetStart = value.selection.start.coerceIn(0, len)
+            val targetEnd = value.selection.end.coerceIn(0, len)
             if (selectionStart != targetStart || selectionEnd != targetEnd) {
                 suppressCallbacks = true
                 try {
@@ -226,14 +235,14 @@ class BookMarkdownEditText(context: Context) : EditText(context) {
     }
 
     internal fun applyComputedMarkdownSpans(
-        expectedSnapshot: String,
+        expectedRevision: Long,
         windowStart: Int,
         windowEnd: Int,
         ops: List<PendingSpanOp>,
         monoTypeface: Typeface
     ) {
         val editable = text ?: return
-        if (editable.toString() != expectedSnapshot) return
+        if (textRevision != expectedRevision) return
 
         val wasSuppressed = suppressCallbacks
         suppressCallbacks = true
@@ -312,7 +321,8 @@ fun BookMarkdownEditorField(
         update = { view ->
             view.setTextSize(TypedValue.COMPLEX_UNIT_SP, editorFontSp.toFloat())
             val chapterChanged = highlightState.lastChapterId != chapterId
-            val textChangedExternally = view.text?.toString() != value.text
+            val textChangedExternally = value.text !== view.currentSyncedText() &&
+                value.text != view.currentSyncedText()
             view.applyIncomingState(value, hintText)
             if (chapterChanged) {
                 highlightState.lastChapterId = chapterId
@@ -333,13 +343,12 @@ private class EditorHighlightCoordinator(
     private var job: Job? = null
     private var styledWindowStart: Int = -1
     private var styledWindowEnd: Int = -1
-    private var styledSnapshotHash: Int = 0
-    private var styledLength: Int = -1
+    private var styledRevision: Long = -1L
 
     fun onScroll(view: BookMarkdownEditText) {
         val len = view.text?.length ?: 0
         if (len <= 14000) return
-        val (visStart, visEnd) = view.getVisibleCharWindow(bufferChars = 1500)
+        val (visStart, visEnd) = view.getVisibleCharWindow(bufferChars = 2000)
         // Re-highlight only when viewport approaches edge of already-styled buffer
         if (visStart < styledWindowStart || visEnd > styledWindowEnd) {
             schedule(view, immediate = false)
@@ -348,30 +357,23 @@ private class EditorHighlightCoordinator(
 
     fun schedule(view: BookMarkdownEditText, immediate: Boolean) {
         job?.cancel()
-        val snapshot = view.text?.toString() ?: ""
+        val snapshot = view.currentSyncedText()
+        val revision = view.currentTextRevision()
         if (snapshot.isEmpty()) {
             styledWindowStart = 0
             styledWindowEnd = 0
-            styledLength = 0
-            styledSnapshotHash = 0
+            styledRevision = revision
             return
         }
 
         job = scope.launch {
             if (!immediate) {
-                delay(if (snapshot.length > 40_000) 110L else 45L)
+                delay(if (snapshot.length > 40_000) 95L else 40L)
             }
-            val (winStart, winEnd) = view.getVisibleCharWindow(bufferChars = 5000)
-            val snapLen = snapshot.length
-            val fastSig = snapshot.length * 31 +
-                snapshot[0].code +
-                snapshot[snapLen / 2].code +
-                snapshot[snapLen - 1].code
-
+            val (winStart, winEnd) = view.getVisibleCharWindow(bufferChars = 6000)
             if (winStart == styledWindowStart &&
                 winEnd == styledWindowEnd &&
-                snapLen == styledLength &&
-                fastSig == styledSnapshotHash
+                revision == styledRevision
             ) {
                 return@launch
             }
@@ -380,7 +382,7 @@ private class EditorHighlightCoordinator(
                 computeSpanOpsForWindow(snapshot, winStart, winEnd)
             }
             view.applyComputedMarkdownSpans(
-                expectedSnapshot = snapshot,
+                expectedRevision = revision,
                 windowStart = winStart,
                 windowEnd = winEnd,
                 ops = ops,
@@ -388,8 +390,7 @@ private class EditorHighlightCoordinator(
             )
             styledWindowStart = winStart
             styledWindowEnd = winEnd
-            styledLength = snapLen
-            styledSnapshotHash = fastSig
+            styledRevision = revision
         }
     }
 

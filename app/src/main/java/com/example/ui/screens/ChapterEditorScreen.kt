@@ -106,12 +106,7 @@ fun ChapterEditorScreen(
 ) {
     BackHandler(onBack = onBackClick)
 
-    var showOverflowMenu by remember { mutableStateOf(false) }
     var showImagesDialog by remember { mutableStateOf(false) }
-    var showStyleMenu by remember { mutableStateOf(false) }
-    var showBlocksMenu by remember { mutableStateOf(false) }
-    var showImagesMenu by remember { mutableStateOf(false) }
-    var showMarkersMenu by remember { mutableStateOf(false) }
 
     val editorFontSp = remember(editorState.fontSizePt) { (editorState.fontSizePt + 3).coerceIn(14, 24) }
     val thumbnails = remember(editorState.images) {
@@ -138,386 +133,43 @@ fun ChapterEditorScreen(
                 .navigationBarsPadding()
                 .imePadding()
         ) {
-            // Compact top editor header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(BookPalette.CardSurface)
-                    .padding(horizontal = 4.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = onBackClick,
-                    modifier = Modifier.testTag("exit_fullscreen_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(R.string.cd_back),
-                        tint = BookPalette.InkPrimary
-                    )
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = editorState.resolvedTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = BookPalette.InkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    SaveStatusPill(status = editorState.saveStatus)
-                }
-
-                IconButton(
-                    onClick = onUndoClick,
-                    enabled = editorState.canUndo,
-                    modifier = Modifier.testTag("editor_undo_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Undo,
-                        contentDescription = stringResource(R.string.cd_undo),
-                        tint = if (editorState.canUndo) BookPalette.InkPrimary else BookPalette.SubtleInk
-                    )
-                }
-
-                IconButton(
-                    onClick = onRedoClick,
-                    enabled = editorState.canRedo,
-                    modifier = Modifier.testTag("editor_redo_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Redo,
-                        contentDescription = stringResource(R.string.cd_redo),
-                        tint = if (editorState.canRedo) BookPalette.InkPrimary else BookPalette.SubtleInk
-                    )
-                }
-
-                IconButton(
-                    onClick = onToggleToolbar,
-                    modifier = Modifier.testTag("editor_toggle_toolbar_button")
-                ) {
-                    Icon(
-                        imageVector = if (editorState.toolbarVisible) {
-                            Icons.Filled.KeyboardArrowUp
-                        } else {
-                            Icons.Filled.KeyboardArrowDown
-                        },
-                        contentDescription = stringResource(R.string.cd_toggle_toolbar),
-                        tint = BookPalette.SlateText
-                    )
-                }
-
-                Box {
-                    IconButton(
-                        onClick = { showOverflowMenu = true },
-                        modifier = Modifier.testTag("editor_more_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.MoreVert,
-                            contentDescription = stringResource(R.string.cd_more_options),
-                            tint = BookPalette.InkPrimary
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = showOverflowMenu,
-                        onDismissRequest = { showOverflowMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.section_find_replace_title)) },
-                            leadingIcon = { Icon(Icons.Filled.FindReplace, contentDescription = null) },
-                            onClick = {
-                                showOverflowMenu = false
-                                onOpenToolsDialog()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("${stringResource(R.string.label_loaded_images)} ($uniqueImgCount)") },
-                            leadingIcon = { Icon(Icons.Filled.Image, contentDescription = null) },
-                            onClick = {
-                                showOverflowMenu = false
-                                showImagesDialog = true
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.editor_menu_autoformat)) },
-                            leadingIcon = { Icon(Icons.Filled.AutoFixHigh, contentDescription = null) },
-                            onClick = {
-                                showOverflowMenu = false
-                                onApplyTransform { current ->
-                                    val formatted = BookTextProcessor.applyAutoFormatToFullText(current.text)
-                                    val safeCursor = current.selection.start.coerceIn(0, formatted.length)
-                                    TextFieldValue(formatted, TextRange(safeCursor))
-                                }
-                            }
-                        )
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (editorState.toolbarVisible) {
-                                        stringResource(R.string.editor_menu_hide_bars)
-                                    } else {
-                                        stringResource(R.string.editor_menu_show_bars)
-                                    }
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = if (editorState.toolbarVisible) {
-                                        Icons.Filled.KeyboardArrowUp
-                                    } else {
-                                        Icons.Filled.KeyboardArrowDown
-                                    },
-                                    contentDescription = null
-                                )
-                            },
-                            onClick = {
-                                showOverflowMenu = false
-                                onToggleToolbar()
-                            }
-                        )
+            EditorTopBar(
+                resolvedTitle = editorState.resolvedTitle,
+                saveStatus = editorState.saveStatus,
+                canUndo = editorState.canUndo,
+                canRedo = editorState.canRedo,
+                toolbarVisible = editorState.toolbarVisible,
+                uniqueImgCount = uniqueImgCount,
+                onBackClick = onBackClick,
+                onUndoClick = onUndoClick,
+                onRedoClick = onRedoClick,
+                onToggleToolbar = onToggleToolbar,
+                onOpenToolsDialog = onOpenToolsDialog,
+                onOpenImagesDialog = { showImagesDialog = true },
+                onAutoFormatClick = {
+                    onApplyTransform { current ->
+                        val formatted = BookTextProcessor.applyAutoFormatToFullText(current.text)
+                        val safeCursor = current.selection.start.coerceIn(0, formatted.length)
+                        TextFieldValue(formatted, TextRange(safeCursor))
                     }
                 }
-            }
+            )
 
             HorizontalDivider(color = BookPalette.SubtleBorder)
 
-            // Collapsible compact formatting & tools strip
-            AnimatedVisibility(visible = editorState.toolbarVisible) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(BookPalette.Background)
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box {
-                            ToolbarChip(
-                                label = stringResource(R.string.editor_tool_style),
-                                icon = Icons.Filled.Title,
-                                onClick = { showStyleMenu = true },
-                                modifier = Modifier.testTag("editor_style_menu_button")
-                            )
-                            DropdownMenu(
-                                expanded = showStyleMenu,
-                                onDismissRequest = { showStyleMenu = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.editor_style_h1), fontWeight = FontWeight.Bold) },
-                                    onClick = {
-                                        showStyleMenu = false
-                                        onApplyTransform { BookTextProcessor.applyLinePrefixToCurrentLine(it, "# ") }
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.editor_style_h2), fontWeight = FontWeight.SemiBold) },
-                                    onClick = {
-                                        showStyleMenu = false
-                                        onApplyTransform { BookTextProcessor.applyLinePrefixToCurrentLine(it, "## ") }
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.editor_style_h3)) },
-                                    onClick = {
-                                        showStyleMenu = false
-                                        onApplyTransform { BookTextProcessor.applyLinePrefixToCurrentLine(it, "### ") }
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.editor_style_normal)) },
-                                    onClick = {
-                                        showStyleMenu = false
-                                        onApplyTransform { BookTextProcessor.applyLinePrefixToCurrentLine(it, "") }
-                                    }
-                                )
-                            }
-                        }
-
-                        ToolbarIconPill(
-                            icon = Icons.Filled.FormatBold,
-                            contentDescription = stringResource(R.string.cd_bold),
-                            onClick = {
-                                onApplyTransform { BookTextProcessor.wrapSelectionWithMarkers(it, "**") }
-                            },
-                            modifier = Modifier.testTag("editor_bold_button")
-                        )
-
-                        ToolbarIconPill(
-                            icon = Icons.Filled.FormatItalic,
-                            contentDescription = stringResource(R.string.cd_italic),
-                            onClick = {
-                                onApplyTransform { BookTextProcessor.wrapSelectionWithMarkers(it, "*") }
-                            },
-                            modifier = Modifier.testTag("editor_italic_button")
-                        )
-
-                        ToolbarIconPill(
-                            icon = Icons.Filled.Code,
-                            contentDescription = stringResource(R.string.cd_code),
-                            onClick = {
-                                onApplyTransform { BookTextProcessor.wrapSelectionWithMarkers(it, "`") }
-                            },
-                            modifier = Modifier.testTag("editor_code_button")
-                        )
-
-                        Box {
-                            ToolbarChip(
-                                label = stringResource(R.string.editor_tool_blocks),
-                                icon = Icons.Filled.ViewAgenda,
-                                onClick = { showBlocksMenu = true },
-                                modifier = Modifier.testTag("editor_blocks_menu_button")
-                            )
-                            DropdownMenu(
-                                expanded = showBlocksMenu,
-                                onDismissRequest = { showBlocksMenu = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.editor_block_bullet)) },
-                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.FormatListBulleted, contentDescription = null) },
-                                    onClick = {
-                                        showBlocksMenu = false
-                                        onApplyTransform { BookTextProcessor.applyLinePrefixToCurrentLine(it, "- ") }
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.editor_block_ordered)) },
-                                    leadingIcon = { Icon(Icons.Filled.FormatListNumbered, contentDescription = null) },
-                                    onClick = {
-                                        showBlocksMenu = false
-                                        onApplyTransform { BookTextProcessor.applyLinePrefixToCurrentLine(it, "1. ") }
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.editor_block_quote)) },
-                                    leadingIcon = { Icon(Icons.Filled.FormatQuote, contentDescription = null) },
-                                    onClick = {
-                                        showBlocksMenu = false
-                                        onApplyTransform { BookTextProcessor.applyLinePrefixToCurrentLine(it, "> ") }
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.editor_block_table)) },
-                                    leadingIcon = { Icon(Icons.Filled.TableChart, contentDescription = null) },
-                                    onClick = {
-                                        showBlocksMenu = false
-                                        onApplyTransform {
-                                            BookTextProcessor.insertBlockSnippetAtCursor(
-                                                it,
-                                                "| Columna 1 | Columna 2 |\n| --- | --- |\n| Dato 1 | Dato 2 |"
-                                            )
-                                        }
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.editor_block_hr)) },
-                                    leadingIcon = { Icon(Icons.Filled.HorizontalRule, contentDescription = null) },
-                                    onClick = {
-                                        showBlocksMenu = false
-                                        onApplyTransform { BookTextProcessor.insertBlockSnippetAtCursor(it, "---") }
-                                    }
-                                )
-                            }
-                        }
-
-                        Box {
-                            val imgLabel = if (uniqueImgCount == 0) {
-                                stringResource(R.string.editor_tool_images)
-                            } else {
-                                "${stringResource(R.string.editor_tool_images)} ($uniqueImgCount)"
-                            }
-                            ToolbarChip(
-                                label = imgLabel,
-                                icon = Icons.Filled.Image,
-                                onClick = { showImagesMenu = true },
-                                modifier = Modifier.testTag("editor_images_menu_button")
-                            )
-                            DropdownMenu(
-                                expanded = showImagesMenu,
-                                onDismissRequest = { showImagesMenu = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.action_insert_cursor)) },
-                                    leadingIcon = { Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null) },
-                                    onClick = {
-                                        showImagesMenu = false
-                                        onInsertCursorImage()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.action_load_multiple)) },
-                                    leadingIcon = { Icon(Icons.Filled.Collections, contentDescription = null) },
-                                    onClick = {
-                                        showImagesMenu = false
-                                        onLoadMultipleImages()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("${stringResource(R.string.label_loaded_images)} ($uniqueImgCount)") },
-                                    leadingIcon = { Icon(Icons.Filled.Image, contentDescription = null) },
-                                    onClick = {
-                                        showImagesMenu = false
-                                        showImagesDialog = true
-                                    }
-                                )
-                            }
-                        }
-
-                        Box {
-                            val markerLabel = when {
-                                editorState.markerA != null && editorState.markerB != null ->
-                                    "A:${editorState.markerA} B:${editorState.markerB}"
-                                editorState.markerA != null -> "A:${editorState.markerA}"
-                                editorState.markerB != null -> "B:${editorState.markerB}"
-                                else -> stringResource(R.string.editor_tool_markers)
-                            }
-                            ToolbarChip(
-                                label = markerLabel,
-                                icon = Icons.Filled.Bookmark,
-                                highlighted = editorState.markerA != null || editorState.markerB != null,
-                                onClick = { showMarkersMenu = true },
-                                modifier = Modifier.testTag("editor_markers_menu_button")
-                            )
-                            DropdownMenu(
-                                expanded = showMarkersMenu,
-                                onDismissRequest = { showMarkersMenu = false }
-                            ) {
-                                val aPos = editorState.markerA?.let { "Pos $it" } ?: "Sin definir"
-                                val bPos = editorState.markerB?.let { "Pos $it" } ?: "Sin definir"
-                                DropdownMenuItem(
-                                    text = { Text("${stringResource(R.string.action_mark_a)} ($aPos)") },
-                                    leadingIcon = { Icon(Icons.Filled.Place, contentDescription = null) },
-                                    onClick = {
-                                        showMarkersMenu = false
-                                        onMarkA()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("${stringResource(R.string.action_mark_b)} ($bPos)") },
-                                    leadingIcon = { Icon(Icons.Filled.Place, contentDescription = null) },
-                                    onClick = {
-                                        showMarkersMenu = false
-                                        onMarkB()
-                                    }
-                                )
-                                HorizontalDivider()
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.action_copy_ab)) },
-                                    leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
-                                    onClick = {
-                                        showMarkersMenu = false
-                                        onCopyAB()
-                                    }
-                                )
-                            }
-                        }
-                    }
-                    HorizontalDivider(color = BookPalette.SubtleBorder)
-                }
-            }
+            EditorFormattingToolbar(
+                visible = editorState.toolbarVisible,
+                uniqueImgCount = uniqueImgCount,
+                markerA = editorState.markerA,
+                markerB = editorState.markerB,
+                onApplyTransform = onApplyTransform,
+                onInsertCursorImage = onInsertCursorImage,
+                onLoadMultipleImages = onLoadMultipleImages,
+                onOpenImagesDialog = { showImagesDialog = true },
+                onMarkA = onMarkA,
+                onMarkB = onMarkB,
+                onCopyAB = onCopyAB
+            )
 
             // Hardware-accelerated DynamicLayout native editor canvas for 60fps scroll & typing
             Box(
@@ -550,6 +202,417 @@ fun ChapterEditorScreen(
             onInsertExistingKey = onInsertExistingImageKey,
             onDismiss = { showImagesDialog = false }
         )
+    }
+}
+
+@Composable
+private fun EditorTopBar(
+    resolvedTitle: String,
+    saveStatus: com.example.model.SaveStatus,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    toolbarVisible: Boolean,
+    uniqueImgCount: Int,
+    onBackClick: () -> Unit,
+    onUndoClick: () -> Unit,
+    onRedoClick: () -> Unit,
+    onToggleToolbar: () -> Unit,
+    onOpenToolsDialog: () -> Unit,
+    onOpenImagesDialog: () -> Unit,
+    onAutoFormatClick: () -> Unit
+) {
+    var showOverflowMenu by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(BookPalette.CardSurface)
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(
+            onClick = onBackClick,
+            modifier = Modifier.testTag("exit_fullscreen_button")
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = stringResource(R.string.cd_back),
+                tint = BookPalette.InkPrimary
+            )
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = resolvedTitle,
+                style = MaterialTheme.typography.titleMedium,
+                color = BookPalette.InkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            SaveStatusPill(status = saveStatus)
+        }
+
+        IconButton(
+            onClick = onUndoClick,
+            enabled = canUndo,
+            modifier = Modifier.testTag("editor_undo_button")
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.Undo,
+                contentDescription = stringResource(R.string.cd_undo),
+                tint = if (canUndo) BookPalette.InkPrimary else BookPalette.SubtleInk
+            )
+        }
+
+        IconButton(
+            onClick = onRedoClick,
+            enabled = canRedo,
+            modifier = Modifier.testTag("editor_redo_button")
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.Redo,
+                contentDescription = stringResource(R.string.cd_redo),
+                tint = if (canRedo) BookPalette.InkPrimary else BookPalette.SubtleInk
+            )
+        }
+
+        IconButton(
+            onClick = onToggleToolbar,
+            modifier = Modifier.testTag("editor_toggle_toolbar_button")
+        ) {
+            Icon(
+                imageVector = if (toolbarVisible) {
+                    Icons.Filled.KeyboardArrowUp
+                } else {
+                    Icons.Filled.KeyboardArrowDown
+                },
+                contentDescription = stringResource(R.string.cd_toggle_toolbar),
+                tint = BookPalette.SlateText
+            )
+        }
+
+        Box {
+            IconButton(
+                onClick = { showOverflowMenu = true },
+                modifier = Modifier.testTag("editor_more_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.MoreVert,
+                    contentDescription = stringResource(R.string.cd_more_options),
+                    tint = BookPalette.InkPrimary
+                )
+            }
+            DropdownMenu(
+                expanded = showOverflowMenu,
+                onDismissRequest = { showOverflowMenu = false }
+            ) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.section_find_replace_title)) },
+                    leadingIcon = { Icon(Icons.Filled.FindReplace, contentDescription = null) },
+                    onClick = {
+                        showOverflowMenu = false
+                        onOpenToolsDialog()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("${stringResource(R.string.label_loaded_images)} ($uniqueImgCount)") },
+                    leadingIcon = { Icon(Icons.Filled.Image, contentDescription = null) },
+                    onClick = {
+                        showOverflowMenu = false
+                        onOpenImagesDialog()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.editor_menu_autoformat)) },
+                    leadingIcon = { Icon(Icons.Filled.AutoFixHigh, contentDescription = null) },
+                    onClick = {
+                        showOverflowMenu = false
+                        onAutoFormatClick()
+                    }
+                )
+                HorizontalDivider()
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            if (toolbarVisible) {
+                                stringResource(R.string.editor_menu_hide_bars)
+                            } else {
+                                stringResource(R.string.editor_menu_show_bars)
+                            }
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (toolbarVisible) {
+                                Icons.Filled.KeyboardArrowUp
+                            } else {
+                                Icons.Filled.KeyboardArrowDown
+                            },
+                            contentDescription = null
+                        )
+                    },
+                    onClick = {
+                        showOverflowMenu = false
+                        onToggleToolbar()
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorFormattingToolbar(
+    visible: Boolean,
+    uniqueImgCount: Int,
+    markerA: Int?,
+    markerB: Int?,
+    onApplyTransform: ((TextFieldValue) -> TextFieldValue) -> Unit,
+    onInsertCursorImage: () -> Unit,
+    onLoadMultipleImages: () -> Unit,
+    onOpenImagesDialog: () -> Unit,
+    onMarkA: () -> Unit,
+    onMarkB: () -> Unit,
+    onCopyAB: () -> Unit
+) {
+    var showStyleMenu by remember { mutableStateOf(false) }
+    var showBlocksMenu by remember { mutableStateOf(false) }
+    var showImagesMenu by remember { mutableStateOf(false) }
+    var showMarkersMenu by remember { mutableStateOf(false) }
+
+    AnimatedVisibility(visible = visible) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(BookPalette.Background)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box {
+                    ToolbarChip(
+                        label = stringResource(R.string.editor_tool_style),
+                        icon = Icons.Filled.Title,
+                        onClick = { showStyleMenu = true },
+                        modifier = Modifier.testTag("editor_style_menu_button")
+                    )
+                    DropdownMenu(
+                        expanded = showStyleMenu,
+                        onDismissRequest = { showStyleMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.editor_style_h1), fontWeight = FontWeight.Bold) },
+                            onClick = {
+                                showStyleMenu = false
+                                onApplyTransform { BookTextProcessor.applyLinePrefixToCurrentLine(it, "# ") }
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.editor_style_h2), fontWeight = FontWeight.SemiBold) },
+                            onClick = {
+                                showStyleMenu = false
+                                onApplyTransform { BookTextProcessor.applyLinePrefixToCurrentLine(it, "## ") }
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.editor_style_h3)) },
+                            onClick = {
+                                showStyleMenu = false
+                                onApplyTransform { BookTextProcessor.applyLinePrefixToCurrentLine(it, "### ") }
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.editor_style_normal)) },
+                            onClick = {
+                                showStyleMenu = false
+                                onApplyTransform { BookTextProcessor.applyLinePrefixToCurrentLine(it, "") }
+                            }
+                        )
+                    }
+                }
+
+                ToolbarIconPill(
+                    icon = Icons.Filled.FormatBold,
+                    contentDescription = stringResource(R.string.cd_bold),
+                    onClick = {
+                        onApplyTransform { BookTextProcessor.wrapSelectionWithMarkers(it, "**") }
+                    },
+                    modifier = Modifier.testTag("editor_bold_button")
+                )
+
+                ToolbarIconPill(
+                    icon = Icons.Filled.FormatItalic,
+                    contentDescription = stringResource(R.string.cd_italic),
+                    onClick = {
+                        onApplyTransform { BookTextProcessor.wrapSelectionWithMarkers(it, "*") }
+                    },
+                    modifier = Modifier.testTag("editor_italic_button")
+                )
+
+                ToolbarIconPill(
+                    icon = Icons.Filled.Code,
+                    contentDescription = stringResource(R.string.cd_code),
+                    onClick = {
+                        onApplyTransform { BookTextProcessor.wrapSelectionWithMarkers(it, "`") }
+                    },
+                    modifier = Modifier.testTag("editor_code_button")
+                )
+
+                Box {
+                    ToolbarChip(
+                        label = stringResource(R.string.editor_tool_blocks),
+                        icon = Icons.Filled.ViewAgenda,
+                        onClick = { showBlocksMenu = true },
+                        modifier = Modifier.testTag("editor_blocks_menu_button")
+                    )
+                    DropdownMenu(
+                        expanded = showBlocksMenu,
+                        onDismissRequest = { showBlocksMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.editor_block_bullet)) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.FormatListBulleted, contentDescription = null) },
+                            onClick = {
+                                showBlocksMenu = false
+                                onApplyTransform { BookTextProcessor.applyLinePrefixToCurrentLine(it, "- ") }
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.editor_block_ordered)) },
+                            leadingIcon = { Icon(Icons.Filled.FormatListNumbered, contentDescription = null) },
+                            onClick = {
+                                showBlocksMenu = false
+                                onApplyTransform { BookTextProcessor.applyLinePrefixToCurrentLine(it, "1. ") }
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.editor_block_quote)) },
+                            leadingIcon = { Icon(Icons.Filled.FormatQuote, contentDescription = null) },
+                            onClick = {
+                                showBlocksMenu = false
+                                onApplyTransform { BookTextProcessor.applyLinePrefixToCurrentLine(it, "> ") }
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.editor_block_table)) },
+                            leadingIcon = { Icon(Icons.Filled.TableChart, contentDescription = null) },
+                            onClick = {
+                                showBlocksMenu = false
+                                onApplyTransform {
+                                    BookTextProcessor.insertBlockSnippetAtCursor(
+                                        it,
+                                        "| Columna 1 | Columna 2 |\n| --- | --- |\n| Dato 1 | Dato 2 |"
+                                    )
+                                }
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.editor_block_hr)) },
+                            leadingIcon = { Icon(Icons.Filled.HorizontalRule, contentDescription = null) },
+                            onClick = {
+                                showBlocksMenu = false
+                                onApplyTransform { BookTextProcessor.insertBlockSnippetAtCursor(it, "---") }
+                            }
+                        )
+                    }
+                }
+
+                Box {
+                    val imgLabel = if (uniqueImgCount == 0) {
+                        stringResource(R.string.editor_tool_images)
+                    } else {
+                        "${stringResource(R.string.editor_tool_images)} ($uniqueImgCount)"
+                    }
+                    ToolbarChip(
+                        label = imgLabel,
+                        icon = Icons.Filled.Image,
+                        onClick = { showImagesMenu = true },
+                        modifier = Modifier.testTag("editor_images_menu_button")
+                    )
+                    DropdownMenu(
+                        expanded = showImagesMenu,
+                        onDismissRequest = { showImagesMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_insert_cursor)) },
+                            leadingIcon = { Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null) },
+                            onClick = {
+                                showImagesMenu = false
+                                onInsertCursorImage()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_load_multiple)) },
+                            leadingIcon = { Icon(Icons.Filled.Collections, contentDescription = null) },
+                            onClick = {
+                                showImagesMenu = false
+                                onLoadMultipleImages()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("${stringResource(R.string.label_loaded_images)} ($uniqueImgCount)") },
+                            leadingIcon = { Icon(Icons.Filled.Image, contentDescription = null) },
+                            onClick = {
+                                showImagesMenu = false
+                                onOpenImagesDialog()
+                            }
+                        )
+                    }
+                }
+
+                Box {
+                    val markerLabel = when {
+                        markerA != null && markerB != null -> "A:$markerA B:$markerB"
+                        markerA != null -> "A:$markerA"
+                        markerB != null -> "B:$markerB"
+                        else -> stringResource(R.string.editor_tool_markers)
+                    }
+                    ToolbarChip(
+                        label = markerLabel,
+                        icon = Icons.Filled.Bookmark,
+                        highlighted = markerA != null || markerB != null,
+                        onClick = { showMarkersMenu = true },
+                        modifier = Modifier.testTag("editor_markers_menu_button")
+                    )
+                    DropdownMenu(
+                        expanded = showMarkersMenu,
+                        onDismissRequest = { showMarkersMenu = false }
+                    ) {
+                        val aPos = markerA?.let { "Pos $it" } ?: "Sin definir"
+                        val bPos = markerB?.let { "Pos $it" } ?: "Sin definir"
+                        DropdownMenuItem(
+                            text = { Text("${stringResource(R.string.action_mark_a)} ($aPos)") },
+                            leadingIcon = { Icon(Icons.Filled.Place, contentDescription = null) },
+                            onClick = {
+                                showMarkersMenu = false
+                                onMarkA()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("${stringResource(R.string.action_mark_b)} ($bPos)") },
+                            leadingIcon = { Icon(Icons.Filled.Place, contentDescription = null) },
+                            onClick = {
+                                showMarkersMenu = false
+                                onMarkB()
+                            }
+                        )
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_copy_ab)) },
+                            leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
+                            onClick = {
+                                showMarkersMenu = false
+                                onCopyAB()
+                            }
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(color = BookPalette.SubtleBorder)
+        }
     }
 }
 

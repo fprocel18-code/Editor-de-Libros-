@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.example.ui.BookGeneratorScreen
 import com.example.ui.theme.GeneradorLibrosTheme
+import com.example.util.ImageUtils
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -16,5 +17,10 @@ class MainActivity : ComponentActivity() {
                 BookGeneratorScreen()
             }
         }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        ImageUtils.trimPreviewCache(level)
     }
 }
