@@ -3,6 +3,7 @@ package com.example.ui.editor
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.os.Build
 import android.text.Editable
@@ -16,8 +17,10 @@ import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
@@ -45,6 +48,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
@@ -100,6 +104,7 @@ class BookMarkdownEditText(context: Context) : EditText(context) {
     var onSelectionOnlyChanged: ((TextRange) -> Unit)? = null
     var onViewportScrollMoved: (() -> Unit)? = null
     var onScrollMetricsChanged: ((scrollFraction: Float, canScroll: Boolean, userInitiated: Boolean) -> Unit)? = null
+    var onThumbDragEnded: (() -> Unit)? = null
 
     private var lastSyncedText: String = ""
     private var textRevision: Long = 0L
@@ -107,14 +112,63 @@ class BookMarkdownEditText(context: Context) : EditText(context) {
     private var scrollAnimator: ValueAnimator? = null
     private var lastReportedFraction: Float = -1f
     private var lastReportedCanScroll: Boolean = false
+    private var lastAppliedFontSp: Int = -1
     private var isProgrammaticJump = false
+    private var freeScrollLocked = false
+    private var applyingMarkdownSpans = false
+    private var scrollMoveToken: Long = 0L
+    var isThumbDragging: Boolean = false
+        private set
+
+    private val touchSlop: Int = ViewConfiguration.get(context).scaledTouchSlop
+    private var touchDownX = 0f
+    private var touchDownY = 0f
+    private var touchMovedBeyondSlop = false
 
     fun currentSyncedText(): String = lastSyncedText
 
     fun currentTextRevision(): Long = textRevision
 
+    fun applyFontSizeIfChanged(fontSp: Int) {
+        if (lastAppliedFontSp != fontSp) {
+            lastAppliedFontSp = fontSp
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSp.toFloat())
+        }
+    }
+
+    private fun unlockCursorFollow() {
+        freeScrollLocked = false
+        if (!isCursorVisible) {
+            isCursorVisible = true
+        }
+    }
+
+    private fun lockFreeScroll() {
+        freeScrollLocked = true
+        if (isCursorVisible) {
+            isCursorVisible = false
+        }
+    }
+
+    fun setThumbDragging(dragging: Boolean) {
+        if (isThumbDragging == dragging) return
+        isThumbDragging = dragging
+        if (dragging) {
+            cancelScrollAnimation()
+            lockFreeScroll()
+        } else {
+            // Keep freeScrollLocked true so the cursor never snaps the viewport back after releasing
+            onThumbDragEnded?.invoke()
+            post { reportScrollMetrics(force = true, userInitiated = false) }
+        }
+    }
+
     private val watcher = object : TextWatcher {
-        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {
+            if (!suppressCallbacks) {
+                unlockCursorFollow()
+            }
+        }
 
         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
 
@@ -224,9 +278,59 @@ class BookMarkdownEditText(context: Context) : EditText(context) {
         onSelectionOnlyChanged?.invoke(TextRange(safeStart, safeEnd))
     }
 
+    override fun bringPointIntoView(offset: Int): Boolean {
+        if (freeScrollLocked || applyingMarkdownSpans || isProgrammaticJump || isThumbDragging) {
+            return false
+        }
+        return super.bringPointIntoView(offset)
+    }
+
+    override fun requestRectangleOnScreen(rectangle: Rect?, immediate: Boolean): Boolean {
+        if (freeScrollLocked || applyingMarkdownSpans || isProgrammaticJump || isThumbDragging) {
+            return false
+        }
+        return super.requestRectangleOnScreen(rectangle, immediate)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_MOVE_HOME,
+            KeyEvent.KEYCODE_MOVE_END,
+            KeyEvent.KEYCODE_PAGE_UP,
+            KeyEvent.KEYCODE_PAGE_DOWN -> unlockCursorFollow()
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
     override fun onTouchEvent(event: MotionEvent?): Boolean {
-        if (event?.actionMasked == MotionEvent.ACTION_DOWN) {
-            cancelScrollAnimation()
+        if (event != null) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    cancelScrollAnimation()
+                    touchDownX = event.x
+                    touchDownY = event.y
+                    touchMovedBeyondSlop = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!touchMovedBeyondSlop &&
+                        hypot(event.x - touchDownX, event.y - touchDownY) > touchSlop
+                    ) {
+                        touchMovedBeyondSlop = true
+                        // User is scrolling with a finger: prevent cursor from pulling scroll back
+                        lockFreeScroll()
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!touchMovedBeyondSlop) {
+                        // Clean tap inside the editor restores cursor for typing/editing
+                        unlockCursorFollow()
+                    }
+                }
+            }
         }
         return super.onTouchEvent(event)
     }
@@ -246,6 +350,9 @@ class BookMarkdownEditText(context: Context) : EditText(context) {
     override fun onScrollChanged(horiz: Int, vert: Int, oldHoriz: Int, oldVert: Int) {
         super.onScrollChanged(horiz, vert, oldHoriz, oldVert)
         if (vert != oldVert) {
+            if (!applyingMarkdownSpans) {
+                scrollMoveToken++
+            }
             onViewportScrollMoved?.invoke()
             reportScrollMetrics(force = false, userInitiated = !isProgrammaticJump)
         }
@@ -286,6 +393,7 @@ class BookMarkdownEditText(context: Context) : EditText(context) {
 
     fun scrollToFraction(fraction: Float) {
         cancelScrollAnimation()
+        lockFreeScroll()
         val maxScroll = computeMaxScrollY()
         if (maxScroll <= 0) return
         val targetY = (fraction.coerceIn(0f, 1f) * maxScroll).toInt().coerceIn(0, maxScroll)
@@ -302,6 +410,7 @@ class BookMarkdownEditText(context: Context) : EditText(context) {
 
     fun jumpToTopOrBottom(toEnd: Boolean) {
         cancelScrollAnimation()
+        lockFreeScroll()
         val maxScroll = computeMaxScrollY()
         val targetY = if (toEnd) maxScroll else 0
         val distance = abs(targetY - scrollY)
@@ -375,8 +484,15 @@ class BookMarkdownEditText(context: Context) : EditText(context) {
         val editable = text ?: return
         if (textRevision != expectedRevision) return
 
+        val savedScrollY = scrollY
+        val prevMaxScroll = computeMaxScrollY()
+        val wasNearBottom = prevMaxScroll > 0 && savedScrollY >= prevMaxScroll - 6
+        val wasAtTop = savedScrollY <= 2
+        val tokenBeforeSpans = scrollMoveToken
+
         val wasSuppressed = suppressCallbacks
         suppressCallbacks = true
+        applyingMarkdownSpans = true
         try {
             val existing = editable.getSpans(0, editable.length, EditorMarkdownSpan::class.java)
             for (span in existing) {
@@ -398,7 +514,33 @@ class BookMarkdownEditText(context: Context) : EditText(context) {
                 editable.setSpan(spanObj, s, e, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
         } finally {
+            applyingMarkdownSpans = false
             suppressCallbacks = wasSuppressed
+        }
+
+        // Preserve scroll anchor if MetricAffectingSpans reflowed DynamicLayout lines
+        if (freeScrollLocked) {
+            post {
+                if (!freeScrollLocked || scrollMoveToken != tokenBeforeSpans) {
+                    reportScrollMetrics(force = true, userInitiated = false)
+                    return@post
+                }
+                val newMax = computeMaxScrollY()
+                val desiredY = when {
+                    wasAtTop -> 0
+                    wasNearBottom -> newMax
+                    else -> savedScrollY.coerceIn(0, newMax)
+                }
+                if (scrollY != desiredY) {
+                    isProgrammaticJump = true
+                    try {
+                        scrollTo(0, desiredY)
+                    } finally {
+                        isProgrammaticJump = false
+                    }
+                }
+                reportScrollMetrics(force = true, userInitiated = false)
+            }
         }
     }
 }
@@ -437,7 +579,7 @@ fun BookMarkdownEditorField(
         factory = { ctx ->
             BookMarkdownEditText(ctx).apply {
                 contentDescription = hintText
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, editorFontSp.toFloat())
+                applyFontSizeIfChanged(editorFontSp)
                 latestScrollController.value?.attach(this)
                 onTextAndSelectionChanged = { tv ->
                     latestOnValueChange.value(tv)
@@ -448,7 +590,12 @@ fun BookMarkdownEditorField(
                     latestOnSelectionChange.value(range)
                 }
                 onViewportScrollMoved = {
-                    highlightState.onScroll(this)
+                    if (!isThumbDragging) {
+                        highlightState.onScroll(this)
+                    }
+                }
+                onThumbDragEnded = {
+                    highlightState.schedule(this, immediate = true)
                 }
                 onScrollMetricsChanged = { fraction, canScroll, userInitiated ->
                     latestScrollController.value?.onMetricsChanged(
@@ -466,7 +613,7 @@ fun BookMarkdownEditorField(
         },
         update = { view ->
             latestScrollController.value?.attach(view)
-            view.setTextSize(TypedValue.COMPLEX_UNIT_SP, editorFontSp.toFloat())
+            view.applyFontSizeIfChanged(editorFontSp)
             val chapterChanged = highlightState.lastChapterId != chapterId
             val textChangedExternally = value.text !== view.currentSyncedText() &&
                 value.text != view.currentSyncedText()
@@ -500,6 +647,7 @@ private class EditorHighlightCoordinator(
     private var styledRevision: Long = -1L
 
     fun onScroll(view: BookMarkdownEditText) {
+        if (view.isThumbDragging) return
         val len = view.text?.length ?: 0
         if (len <= 14000) return
         val (visStart, visEnd) = view.getVisibleCharWindow(bufferChars = 2000)

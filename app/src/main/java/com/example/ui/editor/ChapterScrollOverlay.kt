@@ -128,6 +128,7 @@ class BookEditorScrollController(
         autoHideJob?.cancel()
         isDraggingThumb = true
         isThumbVisible = true
+        editTextRef?.setThumbDragging(true)
     }
 
     fun onThumbDragFraction(fraction: Float) {
@@ -138,6 +139,7 @@ class BookEditorScrollController(
 
     fun onThumbDragEnd() {
         isDraggingThumb = false
+        editTextRef?.setThumbDragging(false)
         revealThumbAndScheduleHide(AUTO_HIDE_DELAY_MS)
     }
 
