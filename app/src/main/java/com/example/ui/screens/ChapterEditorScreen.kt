@@ -83,6 +83,8 @@ import com.example.ui.ActiveEditorUiState
 import com.example.ui.components.ChapterImagesDialog
 import com.example.ui.components.SaveStatusPill
 import com.example.ui.editor.BookMarkdownEditorField
+import com.example.ui.editor.ChapterScrollOverlay
+import com.example.ui.editor.rememberBookEditorScrollController
 import com.example.ui.theme.BookPalette
 
 @Composable
@@ -172,6 +174,7 @@ fun ChapterEditorScreen(
             )
 
             // Hardware-accelerated DynamicLayout native editor canvas for 60fps scroll & typing
+            val scrollController = rememberBookEditorScrollController()
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -185,11 +188,14 @@ fun ChapterEditorScreen(
                     hintText = hintText,
                     onValueChange = onTextChange,
                     onSelectionChange = onSelectionChange,
+                    scrollController = scrollController,
                     modifier = Modifier
                         .fillMaxSize()
                         .widthIn(max = 760.dp)
                         .testTag("fullscreen_chapter_editor")
                 )
+
+                ChapterScrollOverlay(controller = scrollController)
             }
         }
     }

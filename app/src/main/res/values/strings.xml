@@ -136,4 +136,7 @@
     <string name="cd_bold">Negrita</string>
     <string name="cd_italic">Cursiva</string>
     <string name="cd_code">Código</string>
+    <string name="cd_jump_to_end">Ir al final del capítulo</string>
+    <string name="cd_jump_to_start">Ir al inicio del capítulo</string>
+    <string name="cd_fast_scroll_handle">Desplazador rápido del capítulo</string>
 </resources>

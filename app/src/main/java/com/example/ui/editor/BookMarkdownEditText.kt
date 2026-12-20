@@ -1,5 +1,6 @@
 package com.example.ui.editor
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
@@ -15,7 +16,9 @@ import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import androidx.compose.runtime.Composable
@@ -41,6 +44,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -95,10 +99,15 @@ class BookMarkdownEditText(context: Context) : EditText(context) {
     var onTextAndSelectionChanged: ((TextFieldValue) -> Unit)? = null
     var onSelectionOnlyChanged: ((TextRange) -> Unit)? = null
     var onViewportScrollMoved: (() -> Unit)? = null
+    var onScrollMetricsChanged: ((scrollFraction: Float, canScroll: Boolean, userInitiated: Boolean) -> Unit)? = null
 
     private var lastSyncedText: String = ""
     private var textRevision: Long = 0L
     private var inTextChange = false
+    private var scrollAnimator: ValueAnimator? = null
+    private var lastReportedFraction: Float = -1f
+    private var lastReportedCanScroll: Boolean = false
+    private var isProgrammaticJump = false
 
     fun currentSyncedText(): String = lastSyncedText
 
@@ -139,7 +148,8 @@ class BookMarkdownEditText(context: Context) : EditText(context) {
         imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI
         setHorizontallyScrolling(false)
         maxLines = Int.MAX_VALUE
-        isVerticalScrollBarEnabled = true
+        // Replaced by the custom auto-hiding fast-scroll thumb to avoid overlapping double bars
+        isVerticalScrollBarEnabled = false
         scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
         overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         setLineSpacing(0f, 1.48f)
@@ -153,8 +163,10 @@ class BookMarkdownEditText(context: Context) : EditText(context) {
 
         val density = resources.displayMetrics.density
         val padH = (20f * density).toInt()
-        val padV = (16f * density).toInt()
-        setPadding(padH, padV, padH, padV)
+        val padTop = (16f * density).toInt()
+        // Extra bottom space so final lines always scroll clear of the quick-jump button
+        val padBottom = (78f * density).toInt()
+        setPadding(padH, padTop, padH, padBottom)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             setSelectAllOnFocus(false)
@@ -212,10 +224,129 @@ class BookMarkdownEditText(context: Context) : EditText(context) {
         onSelectionOnlyChanged?.invoke(TextRange(safeStart, safeEnd))
     }
 
+    override fun onTouchEvent(event: MotionEvent?): Boolean {
+        if (event?.actionMasked == MotionEvent.ACTION_DOWN) {
+            cancelScrollAnimation()
+        }
+        return super.onTouchEvent(event)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (h != oldh || w != oldw) {
+            post { reportScrollMetrics(force = true, userInitiated = false) }
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelScrollAnimation()
+        super.onDetachedFromWindow()
+    }
+
     override fun onScrollChanged(horiz: Int, vert: Int, oldHoriz: Int, oldVert: Int) {
         super.onScrollChanged(horiz, vert, oldHoriz, oldVert)
         if (vert != oldVert) {
             onViewportScrollMoved?.invoke()
+            reportScrollMetrics(force = false, userInitiated = !isProgrammaticJump)
+        }
+    }
+
+    fun computeMaxScrollY(): Int {
+        if (layout == null || height <= 0) return 0
+        return (computeVerticalScrollRange() - computeVerticalScrollExtent()).coerceAtLeast(0)
+    }
+
+    fun reportScrollMetrics(force: Boolean = false, userInitiated: Boolean = false) {
+        val maxScroll = computeMaxScrollY()
+        val minScrollablePx = (28f * resources.displayMetrics.density).toInt()
+        val canScroll = maxScroll > minScrollablePx
+        val fraction = if (canScroll && maxScroll > 0) {
+            (scrollY.toFloat() / maxScroll.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val boundaryChanged = (fraction == 0f && lastReportedFraction != 0f) ||
+            (fraction == 1f && lastReportedFraction != 1f)
+        if (force ||
+            canScroll != lastReportedCanScroll ||
+            boundaryChanged ||
+            abs(fraction - lastReportedFraction) >= 0.003f
+        ) {
+            lastReportedCanScroll = canScroll
+            lastReportedFraction = fraction
+            onScrollMetricsChanged?.invoke(fraction, canScroll, userInitiated)
+        }
+    }
+
+    fun cancelScrollAnimation() {
+        scrollAnimator?.cancel()
+        scrollAnimator = null
+        isProgrammaticJump = false
+    }
+
+    fun scrollToFraction(fraction: Float) {
+        cancelScrollAnimation()
+        val maxScroll = computeMaxScrollY()
+        if (maxScroll <= 0) return
+        val targetY = (fraction.coerceIn(0f, 1f) * maxScroll).toInt().coerceIn(0, maxScroll)
+        if (scrollY != targetY) {
+            isProgrammaticJump = true
+            try {
+                scrollTo(0, targetY)
+            } finally {
+                isProgrammaticJump = false
+            }
+        }
+        reportScrollMetrics(force = true, userInitiated = false)
+    }
+
+    fun jumpToTopOrBottom(toEnd: Boolean) {
+        cancelScrollAnimation()
+        val maxScroll = computeMaxScrollY()
+        val targetY = if (toEnd) maxScroll else 0
+        val distance = abs(targetY - scrollY)
+        if (distance == 0) {
+            reportScrollMetrics(force = true, userInitiated = true)
+            return
+        }
+
+        val shortJumpLimit = height.coerceAtLeast(1) * 3
+        if (distance <= shortJumpLimit) {
+            isProgrammaticJump = true
+            scrollAnimator = ValueAnimator.ofInt(scrollY, targetY).apply {
+                duration = 210L
+                interpolator = DecelerateInterpolator()
+                addUpdateListener { anim ->
+                    val y = anim.animatedValue as Int
+                    scrollTo(0, y)
+                }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                        if (scrollAnimator === animation) {
+                            scrollAnimator = null
+                            isProgrammaticJump = false
+                            reportScrollMetrics(force = true, userInitiated = true)
+                        }
+                    }
+
+                    override fun onAnimationCancel(animation: android.animation.Animator) {
+                        if (scrollAnimator === animation) {
+                            scrollAnimator = null
+                            isProgrammaticJump = false
+                        }
+                    }
+                })
+                start()
+            }
+        } else {
+            // Instant jump avoids frame stalls on very long chapters on low-end GPUs
+            isProgrammaticJump = true
+            try {
+                scrollTo(0, targetY)
+            } finally {
+                isProgrammaticJump = false
+            }
+            reportScrollMetrics(force = true, userInitiated = true)
         }
     }
 
@@ -280,6 +411,7 @@ fun BookMarkdownEditorField(
     hintText: String,
     onValueChange: (TextFieldValue) -> Unit,
     onSelectionChange: (TextRange) -> Unit,
+    scrollController: BookEditorScrollController? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -290,11 +422,13 @@ fun BookMarkdownEditorField(
 
     val latestOnValueChange = rememberUpdatedState(onValueChange)
     val latestOnSelectionChange = rememberUpdatedState(onSelectionChange)
+    val latestScrollController = rememberUpdatedState(scrollController)
     val highlightState = remember { EditorHighlightCoordinator(scope, monoTypeface) }
 
     DisposableEffect(Unit) {
         onDispose {
             highlightState.cancel()
+            latestScrollController.value?.detach()
         }
     }
 
@@ -304,9 +438,11 @@ fun BookMarkdownEditorField(
             BookMarkdownEditText(ctx).apply {
                 contentDescription = hintText
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, editorFontSp.toFloat())
+                latestScrollController.value?.attach(this)
                 onTextAndSelectionChanged = { tv ->
                     latestOnValueChange.value(tv)
                     highlightState.schedule(this, immediate = tv.text.length < 4000)
+                    post { reportScrollMetrics(force = false, userInitiated = false) }
                 }
                 onSelectionOnlyChanged = { range ->
                     latestOnSelectionChange.value(range)
@@ -314,11 +450,22 @@ fun BookMarkdownEditorField(
                 onViewportScrollMoved = {
                     highlightState.onScroll(this)
                 }
+                onScrollMetricsChanged = { fraction, canScroll, userInitiated ->
+                    latestScrollController.value?.onMetricsChanged(
+                        fraction = fraction,
+                        scrollable = canScroll,
+                        revealHandle = userInitiated
+                    )
+                }
                 applyIncomingState(value, hintText)
                 highlightState.schedule(this, immediate = true)
+                post {
+                    reportScrollMetrics(force = true, userInitiated = true)
+                }
             }
         },
         update = { view ->
+            latestScrollController.value?.attach(view)
             view.setTextSize(TypedValue.COMPLEX_UNIT_SP, editorFontSp.toFloat())
             val chapterChanged = highlightState.lastChapterId != chapterId
             val textChangedExternally = value.text !== view.currentSyncedText() &&
@@ -326,10 +473,17 @@ fun BookMarkdownEditorField(
             view.applyIncomingState(value, hintText)
             if (chapterChanged) {
                 highlightState.lastChapterId = chapterId
+                view.cancelScrollAnimation()
                 view.scrollTo(0, 0)
                 highlightState.schedule(view, immediate = true)
+                view.post {
+                    view.reportScrollMetrics(force = true, userInitiated = true)
+                }
             } else if (textChangedExternally) {
                 highlightState.schedule(view, immediate = true)
+                view.post {
+                    view.reportScrollMetrics(force = true, userInitiated = false)
+                }
             }
         }
     )
