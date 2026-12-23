@@ -721,6 +721,84 @@ class BookGeneratorViewModel : ViewModel() {
         }
     }
 
+    fun cleanVisualJunkInBook(context: Context) {
+        syncActiveEditorIntoChapters()
+        val current = _uiState.value
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            val (syncedChapters, totalRemoved, newLengths, pages) = withContext(Dispatchers.Default) {
+                val (cleanedChapters, total) = BookTextProcessor.cleanVisualJunkInChapters(current.chapters)
+                if (total == 0) {
+                    return@withContext QuadResult(current.chapters, 0, emptyMap<String, Int>(), current.estimatedPages)
+                }
+                val lengths = HashMap<String, Int>(cleanedChapters.size)
+                val synced = cleanedChapters.mapIndexed { idx, updated ->
+                    val prev = current.chapters[idx]
+                    val finalChapter = if (updated.textValue.text != prev.textValue.text) {
+                        undoRedoManager.recordEdit(updated.id, prev.textValue, updated.textValue)
+                        val resolvedTitle = BookTextProcessor.resolveAutoChapterTitle(
+                            previousText = prev.textValue.text,
+                            newText = updated.textValue.text,
+                            currentCustomTitle = updated.customTitle
+                        )
+                        val words = BookTextProcessor.countWordsFast(updated.textValue.text)
+                        val cachedHeading = resolvedTitle.ifBlank {
+                            BookTextProcessor.extractFirstHeadingTitle(updated.textValue.text, "")
+                        }
+                        updated.copy(
+                            customTitle = resolvedTitle,
+                            cachedWordCount = words,
+                            cachedResolvedTitle = cachedHeading
+                        )
+                    } else {
+                        updated
+                    }
+                    lengths[finalChapter.id] = BookTextProcessor.trimmedLengthFast(finalChapter.textValue.text)
+                    finalChapter
+                }
+                val estPages = BookTextProcessor.calculateEstimatedPagesFromTrimmedLengths(
+                    trimmedLengths = lengths.values,
+                    fontSizePt = current.fontSizePt,
+                    includeCover = current.includeCover,
+                    coverDataUri = current.coverDataUri
+                )
+                QuadResult(synced, total, lengths, estPages)
+            }
+
+            if (totalRemoved > 0) {
+                chapterTrimmedLengths.clear()
+                chapterTrimmedLengths.putAll(newLengths)
+                val activeId = _uiState.value.activeChapterId
+                val updatedActive = activeId?.let { cid -> syncedChapters.firstOrNull { it.id == cid } }
+                if (updatedActive != null) {
+                    _activeEditorState.update { editor ->
+                        editor?.copy(
+                            customTitle = updatedActive.customTitle,
+                            resolvedTitle = computeResolvedTitle(updatedActive, editor.chapterIndex),
+                            textValue = updatedActive.textValue,
+                            canUndo = undoRedoManager.canUndo(updatedActive.id),
+                            canRedo = undoRedoManager.canRedo(updatedActive.id)
+                        )
+                    }
+                }
+                _uiState.update {
+                    it.copy(
+                        chapters = syncedChapters,
+                        estimatedPages = pages,
+                        canUndo = undoRedoManager.canUndo(activeId),
+                        canRedo = undoRedoManager.canRedo(activeId),
+                        snackbarMessage = "Limpieza completada: se eliminaron $totalRemoved elementos de basura visual."
+                    )
+                }
+                scheduleAutoSave(appContext)
+            } else {
+                _uiState.update {
+                    it.copy(snackbarMessage = "No se encontró basura visual en el libro.")
+                }
+            }
+        }
+    }
+
     private data class QuadResult<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
     fun toggleDeletePrompts(checked: Boolean) {

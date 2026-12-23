@@ -28,6 +28,18 @@ object BookTextProcessor {
     private val inlineTokenRegex =
         Regex("""(\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|__[^_]+__|(?<!\*)\*[^*]+\*(?!\*)|(?<!_)_[^_]+_(?!_)|`[^`]+`)""")
     private val inlineImageTokenSplitRegex = Regex("""(?=\[\[BOOK_IMG:)|(?<=]])""")
+    private val linkedExternalMarkdownImageRegex =
+        Regex("""\[\s*!\s*\[(?:[^\]\r\n]|\r?\n(?!\r?\n)){0,500}\]\s*\(\s*https?://[^)\s]+\s*\)\s*\]\s*\(\s*https?://[^)\s]+\s*\)""")
+    private val externalMarkdownImageRegex =
+        Regex("""!\s*\[(?:[^\]\r\n]|\r?\n(?!\r?\n)){0,500}\]\s*\(\s*https?://[^)\s]+\s*\)""")
+    private val citeTagRegex =
+        Regex("""[ \t]*<\s*(?:cite|image_group)\b[^>]{0,600}(?:/>|>[\s\S]{0,600}?<\s*/\s*(?:cite|image_group)\s*>)""", RegexOption.IGNORE_CASE)
+    private val puaCiteChipRegex =
+        Regex("""[ \t]*[\uE200-\uE20F][^\uE200-\uE20F]{0,300}[\uE200-\uE20F]""")
+    private val bareOpenAiImageUrlRegex =
+        Regex("""[ \t]*\(?\s*https?://images\.openai\.com/[^\s)<>]+\s*\)?""", RegexOption.IGNORE_CASE)
+    private val whitespaceOnlyLineRegex = Regex("""(?m)^[ \t]+$""")
+    private val multiBlankLinesRegex = Regex("""\n{3,}""")
 
     fun sanitizeBookFileName(title: String): String {
         val trimmed = title.trim()
@@ -165,6 +177,70 @@ object BookTextProcessor {
             }
         }
         return updated to totalReplacements
+    }
+
+    fun cleanVisualJunkInText(text: String): Pair<String, Int> {
+        if (text.isEmpty()) return text to 0
+        val hasCandidate = text.contains("http", ignoreCase = true) ||
+            text.contains("<cite", ignoreCase = true) ||
+            text.contains("<image_group", ignoreCase = true) ||
+            text.any { it in '\uE200'..'\uE20F' }
+        if (!hasCandidate) return text to 0
+
+        var removedCount = 0
+        var working = text
+
+        fun stripPattern(regex: Regex) {
+            if (!regex.containsMatchIn(working)) return
+            working = regex.replace(working) {
+                removedCount++
+                ""
+            }
+        }
+
+        stripPattern(linkedExternalMarkdownImageRegex)
+        stripPattern(externalMarkdownImageRegex)
+        stripPattern(citeTagRegex)
+        stripPattern(puaCiteChipRegex)
+        stripPattern(bareOpenAiImageUrlRegex)
+
+        if (removedCount == 0) return text to 0
+
+        working = working.replace("\r\n", "\n")
+        working = whitespaceOnlyLineRegex.replace(working, "")
+        working = multiBlankLinesRegex.replace(working, "\n\n")
+        if (text.isNotEmpty() && !text[0].isWhitespace()) {
+            working = working.trimStart('\n')
+        }
+        return working to removedCount
+    }
+
+    fun cleanVisualJunkInChapters(
+        chapters: List<ChapterState>
+    ): Pair<List<ChapterState>, Int> {
+        var totalRemoved = 0
+        val updated = chapters.map { chapter ->
+            val original = chapter.textValue.text
+            val (cleaned, removedHere) = cleanVisualJunkInText(original)
+            if (removedHere > 0 && cleaned != original) {
+                totalRemoved += removedHere
+                val safeSelection = chapter.textValue.selection.let { sel ->
+                    TextRange(
+                        sel.start.coerceAtMost(cleaned.length),
+                        sel.end.coerceAtMost(cleaned.length)
+                    )
+                }
+                chapter.copy(
+                    textValue = chapter.textValue.copy(
+                        text = cleaned,
+                        selection = safeSelection
+                    )
+                )
+            } else {
+                chapter
+            }
+        }
+        return updated to totalRemoved
     }
 
     /**

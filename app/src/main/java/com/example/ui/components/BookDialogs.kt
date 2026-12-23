@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FindReplace
@@ -357,6 +358,7 @@ fun BookToolsDialog(
     onReplaceTextChange: (String) -> Unit,
     onMatchCaseChange: (Boolean) -> Unit,
     onReplaceAllClick: () -> Unit,
+    onCleanVisualJunkClick: () -> Unit,
     onBatchCountChange: (String) -> Unit,
     onAddBatchClick: () -> Unit,
     onDismiss: () -> Unit
@@ -416,6 +418,35 @@ fun BookToolsDialog(
                     Icon(Icons.Filled.FindReplace, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(stringResource(R.string.action_replace_all))
+                }
+
+                HorizontalDivider(color = BookPalette.SubtleBorder)
+
+                Text(
+                    text = stringResource(R.string.section_clean_visual_junk_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = BookPalette.InkPrimary
+                )
+                Text(
+                    text = stringResource(R.string.label_clean_visual_junk_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = BookPalette.MutedText
+                )
+                OutlinedButton(
+                    onClick = {
+                        onCleanVisualJunkClick()
+                        onDismiss()
+                    },
+                    border = BorderStroke(1.dp, BookPalette.ExportRed.copy(alpha = 0.45f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = BookPalette.ExportRed),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("clean_visual_junk_button")
+                ) {
+                    Icon(Icons.Filled.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.action_clean_visual_junk))
                 }
 
                 if (showBatchSection) {

@@ -68,6 +68,9 @@
     <string name="hint_replace_text">Nuevo texto…</string>
     <string name="label_match_case">Sensible a mayúsculas</string>
     <string name="action_replace_all">Reemplazar en todo</string>
+    <string name="section_clean_visual_junk_title">Limpieza del libro</string>
+    <string name="label_clean_visual_junk_desc">Elimina enlaces de imágenes externas, etiquetas &lt;Cite .../&gt; y citas basura pegadas desde chats sin tocar tus imágenes locales.</string>
+    <string name="action_clean_visual_junk">Eliminar basura visual</string>
 
     <string name="section_prompts_title">Automatización ({ y })</string>
     <string name="label_delete_prompts">Eliminar automáticamente bloques entre ({ y })</string>

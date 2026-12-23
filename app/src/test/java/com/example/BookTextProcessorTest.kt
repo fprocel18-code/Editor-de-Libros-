@@ -196,4 +196,33 @@ class BookTextProcessorTest {
             BookTextProcessor.resolveAutoChapterTitle(pastedPlain, editedTitle, "El Despertar del Guardián")
         )
     }
+
+    @Test
+    fun cleanVisualJunk_stripsExternalChatImagesAndCiteTagsWithoutTouchingLocalImagesOrProse() {
+        val raw = """
+            ![Oxyrhynchus Papyrus 1735](https://images.openai.com/static-rsc-4/2kdogsK0CGhpjE0wmtqWm9ikN2?purpose=fullsize)
+
+            ![Codex Sinaiticus (א) and the Alexandrian Text](https://images.openai.com/static-rsc-4/gylXYpznSZU5DEkt84?purpose=fullsize)
+
+            ![Memorandum (P.Duk.inv. 321)](https://images.openai.com/static-rsc-4/oHxbkxts5I3QE4GKjunAUP?purpose=fullsize)
+
+            Los papiros como testimonios lingüísticos
+
+            [Insertar imagen: mapa_griego.jpg]
+
+            La distinción morfológica permanece intacta.<Cite refs="turn932785search0","turn932785search50"/>
+            Continuamos con el análisis gramatical.
+
+            [IMAGEN: id_42]
+        """.trimIndent()
+
+        val (cleaned, count) = BookTextProcessor.cleanVisualJunkInText(raw)
+        assertEquals(4, count)
+        assertTrue(!cleaned.contains("images.openai.com"))
+        assertTrue(!cleaned.contains("<Cite"))
+        assertTrue(cleaned.contains("Los papiros como testimonios lingüísticos"))
+        assertTrue(cleaned.contains("[Insertar imagen: mapa_griego.jpg]"))
+        assertTrue(cleaned.contains("[IMAGEN: id_42]"))
+        assertTrue(cleaned.contains("La distinción morfológica permanece intacta.\nContinuamos con el análisis gramatical."))
+    }
 }

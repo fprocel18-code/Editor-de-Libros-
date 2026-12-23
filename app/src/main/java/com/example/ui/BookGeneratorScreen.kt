@@ -259,6 +259,7 @@ fun BookGeneratorScreen(
             onReplaceTextChange = viewModel::updateReplaceText,
             onMatchCaseChange = viewModel::toggleMatchCase,
             onReplaceAllClick = { viewModel.replaceAllInBook(context) },
+            onCleanVisualJunkClick = { viewModel.cleanVisualJunkInBook(context) },
             onBatchCountChange = viewModel::updateBatchCount,
             onAddBatchClick = { viewModel.addMultipleChapters(context) },
             onDismiss = { showToolsDialog = false }
