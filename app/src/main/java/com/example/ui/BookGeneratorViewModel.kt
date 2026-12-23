@@ -1429,6 +1429,100 @@ class BookGeneratorViewModel : ViewModel() {
         _uiState.update { it.copy(snackbarMessage = "¡Texto copiado al portapapeles con éxito!") }
     }
 
+    fun deleteBetweenMarkers(context: Context, chapterId: String) {
+        val editor = _activeEditorState.value?.takeIf { it.chapterId == chapterId }
+        val (a, b, previousValue) = if (editor != null) {
+            Triple(editor.markerA, editor.markerB, editor.textValue)
+        } else {
+            val ch = _uiState.value.chapters.firstOrNull { it.id == chapterId } ?: return
+            Triple(ch.markerA, ch.markerB, ch.textValue)
+        }
+
+        if (a == null || b == null) {
+            _uiState.update {
+                it.copy(snackbarMessage = "Por favor, establece tanto el Marcador A como el Marcador B antes de eliminar.")
+            }
+            return
+        }
+
+        val text = previousValue.text
+        val start = min(a, b).coerceIn(0, text.length)
+        val end = max(a, b).coerceIn(0, text.length)
+        if (start >= end) {
+            _uiState.update {
+                it.copy(snackbarMessage = "El rango seleccionado entre los marcadores está vacío.")
+            }
+            return
+        }
+
+        val newText = buildString(text.length - (end - start)) {
+            append(text, 0, start)
+            append(text, end, text.length)
+        }
+        val newValue = TextFieldValue(text = newText, selection = TextRange(start))
+        undoRedoManager.recordEdit(chapterId, previousValue, newValue)
+
+        if (editor != null) {
+            val updatedCustomTitle = BookTextProcessor.resolveAutoChapterTitle(
+                previousText = text,
+                newText = newText,
+                currentCustomTitle = editor.customTitle
+            )
+            val resolvedTitle = updatedCustomTitle.ifBlank {
+                BookTextProcessor.extractFirstHeadingTitle(
+                    newText,
+                    "Capítulo ${editor.chapterIndex + 1}"
+                )
+            }
+            _activeEditorState.value = editor.copy(
+                customTitle = updatedCustomTitle,
+                resolvedTitle = resolvedTitle,
+                textValue = newValue,
+                markerA = null,
+                markerB = null,
+                canUndo = undoRedoManager.canUndo(chapterId),
+                canRedo = undoRedoManager.canRedo(chapterId)
+            )
+        } else {
+            _uiState.update { state ->
+                val updatedChapters = state.chapters.map { chapter ->
+                    if (chapter.id != chapterId) {
+                        chapter
+                    } else {
+                        chapterTrimmedLengths[chapterId] = BookTextProcessor.trimmedLengthFast(newText)
+                        val updatedCustomTitle = BookTextProcessor.resolveAutoChapterTitle(
+                            previousText = text,
+                            newText = newText,
+                            currentCustomTitle = chapter.customTitle
+                        )
+                        val cachedHeading = updatedCustomTitle.ifBlank {
+                            BookTextProcessor.extractFirstHeadingTitle(newText, "")
+                        }
+                        chapter.copy(
+                            customTitle = updatedCustomTitle,
+                            textValue = newValue,
+                            markerA = null,
+                            markerB = null,
+                            cachedWordCount = BookTextProcessor.countWordsFast(newText),
+                            cachedResolvedTitle = cachedHeading
+                        )
+                    }
+                }
+                state.copy(
+                    chapters = updatedChapters,
+                    estimatedPages = recalculatePagesFromCache(state),
+                    canUndo = undoRedoManager.canUndo(state.activeChapterId),
+                    canRedo = undoRedoManager.canRedo(state.activeChapterId)
+                )
+            }
+        }
+
+        _uiState.update {
+            it.copy(snackbarMessage = "¡Fragmento eliminado! (Puedes usar Deshacer si lo necesitas).")
+        }
+        scheduleAutoSave(context)
+    }
+
     // --- SAVING & EXPORTING ---
 
     fun getSuggestedFileName(extension: String): String {

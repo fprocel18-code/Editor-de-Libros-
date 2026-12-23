@@ -94,6 +94,7 @@
     <string name="action_mark_a">Marcar A</string>
     <string name="action_mark_b">Marcar B</string>
     <string name="action_copy_ab">Copiar A→B</string>
+    <string name="action_delete_ab">Eliminar A→B</string>
     <string name="hint_chapter_editor">Empieza a escribir tu capítulo aquí…</string>
     <string name="editor_tool_style">Estilo</string>
     <string name="editor_tool_blocks">Bloques</string>

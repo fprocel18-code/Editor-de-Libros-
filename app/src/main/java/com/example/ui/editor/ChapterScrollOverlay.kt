@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material.icons.filled.VerticalAlignBottom
@@ -45,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -64,6 +66,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -157,7 +160,7 @@ class BookEditorScrollController(
     }
 
     companion object {
-        const val AUTO_HIDE_DELAY_MS = 2200L
+        const val AUTO_HIDE_DELAY_MS = 3800L
     }
 }
 
@@ -172,8 +175,35 @@ fun rememberBookEditorScrollController(): BookEditorScrollController {
 }
 
 /**
+ * Anchors the finger's initial touchdown point to [startFrac] so touching off-center
+ * inside the generous thumb sensor never jumps the page, while smoothly mapping
+ * the top limit to 0.0 and bottom limit to 1.0.
+ */
+private fun computeAnchoredFraction(
+    y: Float,
+    startY: Float,
+    startFrac: Float,
+    minY: Float,
+    maxY: Float
+): Float {
+    if (y <= minY) return 0f
+    if (y >= maxY) return 1f
+    return if (y <= startY) {
+        val span = (startY - minY).coerceAtLeast(1f)
+        val t = ((y - minY) / span).coerceIn(0f, 1f)
+        (startFrac * t).coerceIn(0f, 1f)
+    } else {
+        val span = (maxY - startY).coerceAtLeast(1f)
+        val t = ((y - startY) / span).coerceIn(0f, 1f)
+        (startFrac + (1f - startFrac) * t).coerceIn(0f, 1f)
+    }
+}
+
+/**
  * Overlays the chapter editor canvas with:
- * 1. An auto-hiding draggable fast-scroll thumb along the right edge (+ slim wake strip).
+ * 1. A calibrated right-edge fast-scroll handle that glides smoothly into a slim edge
+ *    peek tab when idle, expands immediately on touch/scroll, excludes the system back
+ *    gesture over its hitbox, and uses a generous 68dp x 120dp magnetic sensor.
  * 2. A bottom-right quick jump button that flips between "Ir al final" and "Ir al inicio".
  */
 @Composable
@@ -188,79 +218,126 @@ fun BoxScope.ChapterScrollOverlay(
         derivedStateOf { controller.scrollFractionState.floatValue >= 0.5f }
     }
 
-    val handleAlphaState = animateFloatAsState(
+    val expandProgressState = animateFloatAsState(
         targetValue = if (controller.canScroll && (controller.isThumbVisible || controller.isDraggingThumb)) 1f else 0f,
         animationSpec = tween(durationMillis = if (controller.isDraggingThumb || controller.isThumbVisible) 160 else 280),
-        label = "fastScrollAlpha"
+        label = "fastScrollExpand"
     )
-    val hiddenOffsetPx = with(density) { 40.dp.toPx() }
-    val thumbHeightDp = 48.dp
+    // Tucks cleanly so 12.dp stays peeking on the right edge when idle instead of vanishing completely
+    val tuckedTranslationPx = with(density) { 26.dp.toPx() }
+    val thumbHeightDp = 60.dp
     val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
+    val sensorHalfHeightPx = with(density) { 60.dp.toPx() } // 120.dp total vertical grab zone
+    val exclusionHalfHeightPx = with(density) { 72.dp.toPx() } // 144.dp exclusion (safely <= Android 200dp limit)
+    val edgeStripWidthPx = with(density) { 36.dp.toPx() }
+    val edgeActivateSlopPx = with(density) { 5.dp.toPx() }
 
     if (controller.canScroll) {
-        // Right-edge fast-scroll track & auto-hiding draggable handle.
+        // Wide right-edge sensor rail & auto-tucking draggable handle.
         // Ends 78.dp above bottom so it never overlaps the bottom-right jump button.
         BoxWithConstraints(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .fillMaxHeight()
                 .padding(top = 8.dp, bottom = 78.dp)
-                .width(48.dp)
+                .width(68.dp)
         ) {
             val trackHeightPx = with(density) { maxHeight.toPx() }
             val usableRangePx = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
-            val edgeWakeWidthPx = with(density) { 22.dp.toPx() }
 
-            // Slim right-edge gesture zone: wakes/drags thumb immediately even while hidden,
-            // staying inside the EditText's 20.dp right margin so text taps aren't intercepted.
+            // Gesture catcher with system gesture exclusion centered around the handle
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .systemGestureExclusion { coords ->
+                        val w = coords.size.width.toFloat()
+                        val h = coords.size.height.toFloat()
+                        val centerY = (controller.scrollFractionState.floatValue * usableRangePx) +
+                            (thumbHeightPx * 0.5f)
+                        Rect(
+                            left = 0f,
+                            top = (centerY - exclusionHalfHeightPx).coerceAtLeast(0f),
+                            right = w,
+                            bottom = (centerY + exclusionHalfHeightPx).coerceAtMost(h)
+                        )
+                    }
                     .pointerInput(controller, usableRangePx, thumbHeightPx) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
-                            val thumbTop = controller.scrollFractionState.floatValue * usableRangePx
-                            val thumbBottom = thumbTop + thumbHeightPx
-                            val hitVisibleThumb = controller.isThumbVisible &&
-                                down.position.y in (thumbTop - thumbHeightPx * 0.35f)..(thumbBottom + thumbHeightPx * 0.35f)
-                            val hitEdgeStrip = down.position.x >= (size.width - edgeWakeWidthPx)
+                            val startFrac = controller.scrollFractionState.floatValue
+                            val thumbCenterY = (startFrac * usableRangePx) + (thumbHeightPx * 0.5f)
+                            val hitThumbSensor = down.position.y in
+                                (thumbCenterY - sensorHalfHeightPx)..(thumbCenterY + sensorHalfHeightPx)
+                            val hitEdgeStrip = down.position.x >= (size.width - edgeStripWidthPx)
 
-                            if (!hitVisibleThumb && !hitEdgeStrip) {
+                            if (!hitThumbSensor && !hitEdgeStrip) {
                                 return@awaitEachGesture
                             }
 
                             var lastBoundary = -1
-                            if (hitVisibleThumb) {
+                            if (hitThumbSensor) {
+                                // Instant magnetic capture anywhere inside the 68dp x 120dp sensor zone
                                 down.consume()
                                 controller.onThumbDragStart()
-                                val startFrac = ((down.position.y - thumbHeightPx * 0.5f) / usableRangePx).coerceIn(0f, 1f)
-                                controller.onThumbDragFraction(startFrac)
-                            } else {
-                                controller.revealThumbAndScheduleHide()
-                            }
+                                hostView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
 
-                            var startedEdgeDrag = hitVisibleThumb
-                            drag(down.id) { change ->
-                                if (!startedEdgeDrag) {
-                                    startedEdgeDrag = true
-                                    controller.onThumbDragStart()
-                                }
-                                change.consume()
-                                val frac = ((change.position.y - thumbHeightPx * 0.5f) / usableRangePx).coerceIn(0f, 1f)
-                                val newBoundary = when {
-                                    frac <= 0.001f -> 0
-                                    frac >= 0.999f -> 1
-                                    else -> -1
-                                }
-                                if (newBoundary != -1 && newBoundary != lastBoundary) {
-                                    hostView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                }
-                                lastBoundary = newBoundary
-                                controller.onThumbDragFraction(frac)
-                            }
+                                val minAnchorY = thumbHeightPx * 0.5f
+                                val maxAnchorY = minAnchorY + usableRangePx
+                                val startY = down.position.y.coerceIn(minAnchorY, maxAnchorY)
 
-                            if (startedEdgeDrag) {
+                                drag(down.id) { change ->
+                                    change.consume()
+                                    val frac = computeAnchoredFraction(
+                                        y = change.position.y,
+                                        startY = startY,
+                                        startFrac = startFrac,
+                                        minY = minAnchorY,
+                                        maxY = maxAnchorY
+                                    )
+                                    val newBoundary = when {
+                                        frac <= 0.001f -> 0
+                                        frac >= 0.999f -> 1
+                                        else -> -1
+                                    }
+                                    if (newBoundary != -1 && newBoundary != lastBoundary) {
+                                        hostView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    }
+                                    lastBoundary = newBoundary
+                                    controller.onThumbDragFraction(frac)
+                                }
                                 controller.onThumbDragEnd()
+                            } else {
+                                // Edge strip outside the thumb sensor: capture once user slides vertically
+                                var startedEdgeDrag = false
+                                val touchDownY = down.position.y
+
+                                drag(down.id) { change ->
+                                    if (!startedEdgeDrag) {
+                                        if (abs(change.position.y - touchDownY) < edgeActivateSlopPx) {
+                                            return@drag
+                                        }
+                                        startedEdgeDrag = true
+                                        controller.onThumbDragStart()
+                                        hostView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    }
+                                    change.consume()
+                                    val frac = ((change.position.y - thumbHeightPx * 0.5f) / usableRangePx)
+                                        .coerceIn(0f, 1f)
+                                    val newBoundary = when {
+                                        frac <= 0.001f -> 0
+                                        frac >= 0.999f -> 1
+                                        else -> -1
+                                    }
+                                    if (newBoundary != -1 && newBoundary != lastBoundary) {
+                                        hostView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    }
+                                    lastBoundary = newBoundary
+                                    controller.onThumbDragFraction(frac)
+                                }
+
+                                if (startedEdgeDrag) {
+                                    controller.onThumbDragEnd()
+                                }
                             }
                         }
                     }
@@ -271,18 +348,18 @@ fun BoxScope.ChapterScrollOverlay(
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(end = 4.dp)
-                    .width(if (controller.isDraggingThumb) 34.dp else 28.dp)
-                    .height(thumbHeightDp)
+                    .padding(end = 6.dp)
+                    .width(if (controller.isDraggingThumb) 44.dp else 38.dp)
+                    .height(if (controller.isDraggingThumb) 64.dp else thumbHeightDp)
                     .graphicsLayer {
-                        val a = handleAlphaState.value
-                        alpha = a
-                        translationX = (1f - a) * hiddenOffsetPx
+                        val expand = expandProgressState.value
+                        alpha = 0.58f + (0.42f * expand)
+                        translationX = (1f - expand) * tuckedTranslationPx
                         translationY = controller.scrollFractionState.floatValue * usableRangePx
                     }
                     .semantics { contentDescription = handleDescription }
                     .testTag("editor_fast_scroll_thumb"),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = if (controller.isDraggingThumb) {
                     BookPalette.AccentIndigo
                 } else {
@@ -292,7 +369,7 @@ fun BoxScope.ChapterScrollOverlay(
                 border = if (controller.isDraggingThumb) {
                     null
                 } else {
-                    BorderStroke(1.dp, BookPalette.SubtleBorder)
+                    BorderStroke(1.2.dp, BookPalette.HeaderNavy.copy(alpha = 0.35f))
                 }
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -300,7 +377,7 @@ fun BoxScope.ChapterScrollOverlay(
                         imageVector = Icons.Filled.UnfoldMore,
                         contentDescription = null,
                         tint = if (controller.isDraggingThumb) Color.White else BookPalette.HeaderNavy,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
@@ -314,12 +391,12 @@ fun BoxScope.ChapterScrollOverlay(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .graphicsLayer {
-                            translationX = -with(density) { 46.dp.toPx() }
+                            translationX = -with(density) { 58.dp.toPx() }
                             translationY = (controller.scrollFractionState.floatValue * usableRangePx) +
-                                (thumbHeightPx * 0.14f)
+                                (thumbHeightPx * 0.16f)
                         },
                     shape = RoundedCornerShape(12.dp),
-                    color = BookPalette.InkPrimary.copy(alpha = 0.90f),
+                    color = BookPalette.InkPrimary.copy(alpha = 0.92f),
                     shadowElevation = 4.dp
                 ) {
                     Text(

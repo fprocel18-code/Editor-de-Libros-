@@ -232,6 +232,7 @@ fun BookGeneratorScreen(
                     onMarkA = { viewModel.setMarker(editor.chapterId, isMarkerA = true) },
                     onMarkB = { viewModel.setMarker(editor.chapterId, isMarkerA = false) },
                     onCopyAB = { viewModel.copyBetweenMarkers(context, editor.chapterId) },
+                    onDeleteAB = { viewModel.deleteBetweenMarkers(context, editor.chapterId) },
                     onOpenToolsDialog = { showToolsDialog = true }
                 )
             }

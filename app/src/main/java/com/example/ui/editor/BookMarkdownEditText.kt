@@ -216,11 +216,12 @@ class BookMarkdownEditText(context: Context) : EditText(context) {
         typeface = bodyTypeface
 
         val density = resources.displayMetrics.density
-        val padH = (20f * density).toInt()
+        val padStart = (20f * density).toInt()
+        val padEnd = (28f * density).toInt()
         val padTop = (16f * density).toInt()
         // Extra bottom space so final lines always scroll clear of the quick-jump button
         val padBottom = (78f * density).toInt()
-        setPadding(padH, padTop, padH, padBottom)
+        setPadding(padStart, padTop, padEnd, padBottom)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             setSelectAllOnFocus(false)

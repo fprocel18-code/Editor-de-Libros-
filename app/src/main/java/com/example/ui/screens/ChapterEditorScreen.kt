@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.FormatItalic
@@ -104,6 +105,7 @@ fun ChapterEditorScreen(
     onMarkA: () -> Unit,
     onMarkB: () -> Unit,
     onCopyAB: () -> Unit,
+    onDeleteAB: () -> Unit,
     onOpenToolsDialog: () -> Unit
 ) {
     BackHandler(onBack = onBackClick)
@@ -170,7 +172,8 @@ fun ChapterEditorScreen(
                 onOpenImagesDialog = { showImagesDialog = true },
                 onMarkA = onMarkA,
                 onMarkB = onMarkB,
-                onCopyAB = onCopyAB
+                onCopyAB = onCopyAB,
+                onDeleteAB = onDeleteAB
             )
 
             // Hardware-accelerated DynamicLayout native editor canvas for 60fps scroll & typing
@@ -380,7 +383,8 @@ private fun EditorFormattingToolbar(
     onOpenImagesDialog: () -> Unit,
     onMarkA: () -> Unit,
     onMarkB: () -> Unit,
-    onCopyAB: () -> Unit
+    onCopyAB: () -> Unit,
+    onDeleteAB: () -> Unit
 ) {
     var showStyleMenu by remember { mutableStateOf(false) }
     var showBlocksMenu by remember { mutableStateOf(false) }
@@ -612,6 +616,25 @@ private fun EditorFormattingToolbar(
                             onClick = {
                                 showMarkersMenu = false
                                 onCopyAB()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = stringResource(R.string.action_delete_ab),
+                                    color = BookPalette.ExportRed
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = BookPalette.ExportRed
+                                )
+                            },
+                            onClick = {
+                                showMarkersMenu = false
+                                onDeleteAB()
                             }
                         )
                     }
